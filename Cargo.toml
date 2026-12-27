@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["."]
+members = [".", "lab"]
 
 [package]
 name = "legacy-pcb-tools"
@@ -26,6 +26,15 @@ incremental = true
 [profile.test]
 debug = 0
 incremental = false
+
+# The web page of the lab: small code, no unwinding.
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = "thin"
+panic = "abort"
+# `strip = true` would also drop the section wasm-bindgen reads the target features from.
+strip = "debuginfo"
 
 [lints]
 workspace = true

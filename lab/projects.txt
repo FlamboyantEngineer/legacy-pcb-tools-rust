@@ -1,0 +1,49 @@
+# The open source projects that the lab opens. fetch.py gets their files.
+# project | format | name | license | repository | commit
+# file | path in the repository | SHA-256
+
+project | OrCAD | Parallella | CC BY-SA 3.0 US | parallella/parallella-hw | a6bcdf844c56366525bef73d3355c75bba19e3f5
+file | parallella/src/parallella_layout.brd | 130df8219a482ed0ba74aa36ec4f36c20a8052145b0b145502b6188ef50b7944
+file | parallella/src/parallella_schematic.dsn | 67f511d6b7bc030afd94dd517b56eca3d2369db832740e22e5c41a6af5f92576
+
+project | OrCAD | BeagleBone AI | CC BY 4.0 | beagleboard/beaglebone-ai | 819b6268c33ed85f1030205eea24a68261d30681
+file | HW/BeagleBone-AI.brd | 97b6713e84c870fef4f69a4e572ad03f9f9d21e09716b64a9acb282bf5278bc9
+file | HW/BeagleBone-AI.dsn | 2ff3d34d662e795ab62b39b175fb26114d7fdda93fa4f0ba75349f1fc1331f8c
+
+project | OrCAD | OpenCellular SYNC | CC BY 4.0 | Telecominfraproject/OpenCellular | 0d5d7b005327e4378bd5c7fd44d7b8dc5ab796f6
+file | electronics/sync/board/Fb_Connect1_SYNC_Life-3.brd | ff71fbc7ff25c35baf301763bf9d0b1484af5e9221523579f39e02c69dcbd808
+file | electronics/sync/schematics/dsn/FB_CONNECT1_SYNC_LIFE-3_V1P1.DSN | 0e14c65c137e312ddf2f9d8483d0d476c51a4fb4c5e46af3b41cecba4c3131ce
+
+project | OrCAD | Avalon | Public domain | GeorgeHahn/Avalon | 59207639421dd4300e8e994028ddc1ba50ab59d8
+file | hardware/allegro/AVALON.brd | 4998a418e164599ec53443629b49d9ae97ea12b496990a4b7c28eb55020bc5db
+file | hardware/AVALON.DSN | e218c912767f04d3a22a16861e3528c10d5205c192fa6dea7398af02072995dd
+file | hardware/PARTS.OLB | 7cdea52e2f07db3a7d2e520454f6aa053d594d9aaeeec57e83726c47d0f32d14
+file | hardware/footprints/Footprint Library/QFN48.dra | 2e655607390e8bc562a6b6f53c4ff76ca3988e14a3b090ff5fffc311cbaba9cf
+
+project | EAGLE | SparkFun RTK Surveyor | CC BY-SA 4.0 | sparkfun/SparkFun_RTK_Surveyor | 70b98bf874f966e77b131c1dc542049b3dc5e332
+file | Hardware/SparkFun GPS RTK Surveyor.brd | 851008bd16d078125ad8eebc716293840e3fdd71c0705db6a719e2884521d229
+file | Hardware/SparkFun GPS RTK Surveyor.sch | 667045b946062f36c04bcf3738bf4287f5539de4d333ce86a34925910ef2af0a
+file | Hardware/SparkFun GPS RTK Surveyor.lbr | 879adf3f0b9ac75196f3b3df0a0793389e9b492f3f8068828f1ad13c9e3c6adc
+
+project | EAGLE | Adafruit PyPortal | CC BY-SA 3.0 | adafruit/Adafruit-PyPortal-PCB | 90d9aa7ba3f892fd4adb31815c99ede26c10757c
+file | Adafruit PyPortal.brd | 3ab4ccad5c199c688f1c048c3a171134b6a2de7729d96bd02621de6e355b3643
+file | Adafruit PyPortal.sch | e6fc1077994e71ae5d1c4b1b7e4f08d78760206d7642426b6e436a317a8f1a0d
+
+project | EAGLE | SparkFun OpenLog, binary files | CC BY-SA 4.0 | sparkfun/OpenLog | 02bf31a7173bc975606e0b443fddfac8033dd0d3
+file | hardware/OpenLog.brd | 4d3a060d6a39047d1f44d2ac78e956560bdf5af86912efa63ed8c8c4fa02b2b5
+file | hardware/OpenLog.sch | 327867dc24dabb6abefb1d14271c90c1a65d2ef902cf56d1f6834e93585b9423
+
+project | PADS | OpenCellular LTE baseband | CC BY 4.0 | Telecominfraproject/OpenCellular | 0d5d7b005327e4378bd5c7fd44d7b8dc5ab796f6
+file | electronics/radio/BBU/Rev-C/board/OC LTE BASEBAND BOARD Rev C_20180727.pcb | 2b85c0f807c7810e9ea91a044b3c3af599b28b984da357b34c18622181f41bfe
+file | electronics/radio/BBU/Rev-C/schematics/OC_CONNECT-1_BB_BOARD_20072023_01.DSN | abca2c7e70838fc721916087cf14bff6ae2ea6af2ecff4dfe204b456c352b179
+
+project | PADS | iCub MC2-PLUS | CERN-OHL-W-2.0 | icub-tech-iit/electronics-boards-public | 38f3ae8222ddae43680957f4ae448fcee6fb2a44
+file | motor-control/mc2-plus/pads/MC2-PLUS.pcb | f46a7d7250a067540fbc9275bd60fb21797ff3177a8aaf79fb80d2985cc83839
+file | motor-control/mc2-plus/pads/Monti/MC2_REV1.DSN | f343c966b1c3fbb1beadca536558c205ad377dd194ea72408901bb04d9db42bd
+
+project | PADS | Parallella RF | CC BY-SA 3.0 US | parallella/parallella-hw | a6bcdf844c56366525bef73d3355c75bba19e3f5
+file | pararf/PCB/parallella-rf.pcb | a6d5810496470d2fa5bc596dc3220ae90ab352a3229ff0bbddebd29def1c647b
+file | pararf/parallella-rf.p | dade29f5fcc43e50cd5ffdf5b63757bf352696a2e2bdaba772d49ab9fe0d6275
+
+project | PADS | EasyEDA connectors | Apache-2.0 | Jiangshan00001/easyeda_to_pads | d963980383f0cec56b07889e3e317986bf5fbff1
+file | converted/2EDG_Connectors.d | 172be25ac9ad53d5e0401205ee70eca115d4f68f9f2ea119585951f3da5eef65

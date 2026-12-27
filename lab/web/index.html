@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Legacy PCB lab</title>
+    <meta
+      name="claude:search"
+      content="Viewer for OrCAD, Allegro, EAGLE and PADS circuit boards, schematics and libraries. Pick one of eleven open source projects or drop your own files, then look at the board in 2D and 3D, its schematic sheets, layers and nets. Dark, like a PCB design program."
+    />
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #1b1b1b;
+        color: #dddddd;
+        font: 14px system-ui, sans-serif;
+      }
+      #lab {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        outline: none;
+      }
+      #message {
+        position: relative;
+        padding: 1rem;
+      }
+      #message:empty {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="lab"></canvas>
+    <p id="message">Loading…</p>
+    <script type="module">
+      import init from './legacy_pcb_lab.js';
+      init().catch((error) => {
+        document.getElementById('message').textContent = String(error);
+      });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      # The repositories use SHA-256 objects, which plain `git clone` handles; check out by
+      # hand rather than with actions/checkout.
+      - name: Check out this repository
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git clone "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" legacy-pcb-tools-rust
+          cd legacy-pcb-tools-rust
+          git fetch --depth 1 origin "${GITHUB_SHA}" || git fetch origin "${GITHUB_REF}"
+          git checkout --detach "${GITHUB_SHA}"
+      # The design model, the views and the widgets of the lab come from sibling checkouts: the branch with the same
+      # name when there is one, then dev. SIBLING_REPO_TOKEN has read access to them when they are private.
+      - name: Check out the sibling repositories
+        env:
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+          TOKEN: ${{ secrets.SIBLING_REPO_TOKEN || github.token }}
+        run: |
+          for name in pcb-viewer-rust rusty-components; do
+            url="https://x-access-token:${TOKEN}@github.com/FlamboyantEngineer/${name}.git"
+            git clone --depth 1 --branch "$BRANCH" "$url" "$name" || git clone --depth 1 --branch dev "$url" "$name"
+          done
+
+      # Bumped on purpose, together with the fixes its new lints ask for.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          components: clippy, rustfmt
+          targets: wasm32-unknown-unknown
+      - name: Format
+        working-directory: legacy-pcb-tools-rust
+        run: cargo fmt --all --check
+      - name: Check the code quality rules
+        working-directory: legacy-pcb-tools-rust
+        run: python3 scripts/check-slop.py
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny@0.22.3,cargo-machete@0.10.1
+      - name: Check licenses, advisories and unused dependencies
+        working-directory: legacy-pcb-tools-rust
+        run: |
+          cargo deny --config ../pcb-viewer-rust/deny.toml --locked check
+          cargo machete
+      - name: Lint, test, document and check for the web in one clean build
+        working-directory: legacy-pcb-tools-rust
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: >-
+          python3 scripts/clean-build.py clippy --locked --workspace --all-targets -- -D warnings
+          ::: test --locked --workspace
+          ::: doc --locked --workspace --no-deps
+          ::: clippy --locked --workspace --target wasm32-unknown-unknown -- -D warnings
+      # `rust-version` in Cargo.toml.
+      - name: Check the library with the oldest supported Rust
+        working-directory: legacy-pcb-tools-rust
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          RUSTUP_TOOLCHAIN=1.95.0 python3 scripts/clean-build.py check --locked
