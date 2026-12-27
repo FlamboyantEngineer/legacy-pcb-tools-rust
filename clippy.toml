@@ -1,1 +1,1 @@
-doc-valid-idents = ["KiCad", "TrueType", "OpenType", "PcbDoc", "SchDoc", "PcbLib", "SchLib", "IntLib", "PrjPcb", "glTF", ".."]
+doc-valid-idents = ["KiCad", "OrCAD", "TrueType", "OpenType", "PcbDoc", "SchDoc", "PcbLib", "SchLib", "IntLib", "PrjPcb", "glTF", ".."]
