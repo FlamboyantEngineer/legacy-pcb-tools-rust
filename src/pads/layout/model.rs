@@ -166,7 +166,7 @@ pub(super) struct Text {
     pub h_align: HAlign,
     pub v_align: VAlign,
     pub font: Font,
-    pub text: String,
+    pub content: String,
 }
 
 /// The typeface of a text.

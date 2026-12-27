@@ -262,14 +262,13 @@ fn shape(land: &Land) -> PadShape {
         },
     };
     match land.form {
-        Form::Round | Form::Odd => PadShape::Circle,
         Form::Annular(inner) if inner > 0 && inner < land.size => PadShape::Custom {
             polygons: vec![Polygon {
                 outline: Contour::circle(Point::ZERO, land.size / 2),
                 holes: vec![Contour::circle(Point::ZERO, inner / 2)],
             }],
         },
-        Form::Annular(_) => PadShape::Circle,
+        Form::Annular(_) | Form::Round | Form::Odd => PadShape::Circle,
         Form::Oval(_) => PadShape::Oval,
         Form::Square(corner) | Form::Rectangle(_, corner) => cornered(corner),
     }

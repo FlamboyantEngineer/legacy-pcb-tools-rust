@@ -231,6 +231,7 @@ fn place(row: &[&str], unit: Unit) -> Option<Text> {
         level: integer(row.get(3)).unwrap_or(0),
         height: unit.read(row.get(4)).max(0),
         pen: unit.read(row.get(5)).max(0),
+        v_align: VAlign::Bottom,
         ..Text::default()
     };
     let mut horizontal = None;
@@ -258,10 +259,10 @@ fn finish_text(lines: &mut Lines<'_>, text: &mut Text, style: Style) {
         breaks = line.contains(",H=");
     }
     let content = lines.content().unwrap_or_default().trim_end();
-    text.text = content.trim_start().replace("\\n", "\n");
+    text.content = content.trim_start().replace("\\n", "\n");
     if breaks {
         // The web program that writes its fonts this way writes a line break as a low line.
-        text.text = text.text.replace('_', "\n");
+        text.content = text.content.replace('_', "\n");
     }
 }
 

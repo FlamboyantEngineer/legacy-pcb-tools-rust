@@ -24,22 +24,25 @@ struct Corner<'a> {
 /// Collects the nets of the sections that name them.
 #[derive(Debug, Default)]
 pub(super) struct Nets {
-    nets: Vec<Net>,
+    list: Vec<Net>,
+    /// What each net has, because a net can be in several blocks.
+    seen: Vec<Seen>,
     by_name: HashMap<String, usize>,
 }
 
 impl Nets {
     pub fn finish(self) -> Vec<Net> {
-        self.nets
+        self.list
     }
 
     fn net(&mut self, name: &str) -> usize {
         *self.by_name.entry(name.to_owned()).or_insert_with(|| {
-            self.nets.push(Net {
+            self.list.push(Net {
                 name: name.to_owned(),
                 ..Net::default()
             });
-            self.nets.len() - 1
+            self.seen.push(Seen::default());
+            self.list.len() - 1
         })
     }
 
@@ -48,25 +51,29 @@ impl Nets {
         let mut reader = Reader {
             unit,
             copper,
-            pins: HashSet::new(),
             seen: Seen::default(),
         };
         let mut current = None;
         while let Some(line) = lines.take() {
             let row = words(line);
             if is_signal(&row) {
+                self.change(&mut reader.seen, current);
                 current = row.get(1).map(|name| self.net(name));
-                reader.seen = Seen::default();
-                reader.pins = current
-                    .and_then(|at| self.nets.get(at))
-                    .map(|n| n.pins.iter().cloned().collect())
-                    .unwrap_or_default();
-            } else if let Some(net) = current.and_then(|at| self.nets.get_mut(at)) {
+                self.change(&mut reader.seen, current);
+            } else if let Some(net) = current.and_then(|at| self.list.get_mut(at)) {
                 reader.pins(&row, net);
                 reader.route(lines, net, notes);
             } else {
                 notes.add(super::skipped(), line.trim());
             }
+        }
+        self.change(&mut reader.seen, current);
+    }
+
+    /// Takes what a net has, or puts it back.
+    fn change(&mut self, seen: &mut Seen, net: Option<usize>) {
+        if let Some(kept) = net.and_then(|at| self.seen.get_mut(at)) {
+            std::mem::swap(kept, seen);
         }
     }
 }
@@ -75,10 +82,14 @@ fn is_signal(row: &[&str]) -> bool {
     row.first().is_some_and(|w| w.starts_with("*SIG"))
 }
 
+/// A piece of a track: the layer, the width, the ends in order, and the centre and the sense of an arc.
+type Line = (i32, Coord, [Point; 2], Option<(Point, bool)>);
+
 /// What a net already has: routes to several pins repeat the tracks that they share.
 #[derive(Debug, Default)]
 struct Seen {
-    segments: HashSet<(i32, Coord, [Point; 2], Option<(Point, bool)>)>,
+    pins: HashSet<(String, String)>,
+    segments: HashSet<Line>,
     vias: HashSet<(Point, String)>,
     jumpers: HashSet<(String, Point)>,
 }
@@ -86,7 +97,6 @@ struct Seen {
 struct Reader {
     unit: Unit,
     copper: i32,
-    pins: HashSet<(String, String)>,
     seen: Seen,
 }
 
@@ -105,7 +115,7 @@ impl Reader {
             for pin in range(pin) {
                 for part in range(part) {
                     let pin = (part, pin.clone());
-                    if self.pins.insert(pin.clone()) {
+                    if self.seen.pins.insert(pin.clone()) {
                         net.pins.push(pin);
                     }
                 }

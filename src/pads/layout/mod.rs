@@ -1,6 +1,7 @@
 //! PADS Layout: boards as text (`.asc`) and as a binary file (`.pcb`), and decal libraries as text (`.d`).
 
 mod ascii;
+mod binary;
 mod build;
 mod library;
 mod model;
@@ -11,7 +12,7 @@ use crate::Error;
 
 /// Whether the bytes are a board or a decal library of PADS Layout.
 pub(crate) fn is_layout(_file_name: &str, bytes: &[u8]) -> bool {
-    ascii::is_ascii(bytes) || library::is_library(bytes)
+    ascii::is_ascii(bytes) || library::is_library(bytes) || binary::is_binary(bytes)
 }
 
 /// Reads a board, or a decal library as footprints.
@@ -21,6 +22,9 @@ pub(crate) fn read(file_name: &str, bytes: &[u8]) -> Result<Design, Error> {
     }
     if ascii::is_ascii(bytes) {
         return Ok(build::board(file_name, ascii::read(bytes)?));
+    }
+    if binary::is_binary(bytes) {
+        return Ok(build::board(file_name, binary::read(bytes)?));
     }
     Err(Error::UnknownFormat)
 }

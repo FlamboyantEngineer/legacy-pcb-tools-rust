@@ -34,7 +34,7 @@ impl Builder {
         self.board.texts.push(BoardText::new(
             layer,
             ecad_model::geometry::Text {
-                text: text.text.clone(),
+                text: text.content.clone(),
                 position: text.at,
                 rotation: normalize_degrees(text.rotation),
                 style: text.style(false),
@@ -45,7 +45,7 @@ impl Builder {
 
     /// A text of a decal.
     pub fn decal_text(&mut self, text: &Text, frame: Frame, component: ComponentId) {
-        let placed = placed(text, frame, text.text.clone());
+        let placed = placed(text, frame, text.content.clone());
         let layer = self.layers.of_part(text.level, frame.bottom);
         self.board.texts.push(BoardText {
             component: Some(component),

@@ -13,7 +13,7 @@ use ecad_model::{Diagnostic, Point};
 
 pub(super) use blocks::{Named, label_of, measure};
 pub(super) use decals::{is_pad, terminals};
-pub(super) use lines::{Lines, Unit, count, integer, number, words};
+pub(super) use lines::{Lines, Unit, count, integer, length, number, words};
 use nets::Nets;
 pub(super) use shapes::{Columns, Style, font, pieces};
 pub(super) use stacks::library_stack;
@@ -227,6 +227,7 @@ impl Reader {
             };
             let origin = head.get(2..).and_then(|w| self.unit.point(w));
             let origin = origin.unwrap_or_default();
+            // The circuit that it is reused from is not in the model.
             let _ = lines.take_if(|l| l.trim_start().starts_with(".REUSE."));
             let pieces = pieces(lines, count(head.get(4)), self.unit, origin, self.style);
             while let Some(text) = shapes::text(lines, self.unit, origin, self.style) {

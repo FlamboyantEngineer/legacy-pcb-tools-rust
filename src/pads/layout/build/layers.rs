@@ -14,6 +14,9 @@ const MOST_COPPER: i32 = 64;
 /// What the numbers of the technical layers grow by when a board can have more than 30 copper layers.
 const EXTENDED: i32 = 100;
 
+/// One way to tell the place of a layer.
+type Way<'a> = &'a dyn Fn(&LayerRow) -> Option<Layer>;
+
 /// Finds the layers of the board by their numbers in the file.
 #[derive(Debug, Default)]
 pub(super) struct Layers {
@@ -62,7 +65,7 @@ impl Layers {
         };
         let rows: Vec<&LayerRow> = rows.iter().filter(|r| r.number > self.copper).collect();
         let named = |row: &LayerRow| layer_of(kind_of(row), side_word(&row.name)?);
-        let ways: [&dyn Fn(&LayerRow) -> Option<Layer>; 3] = [
+        let ways: [Way<'_>; 3] = [
             &|row| layer_of(kind_of(row), side_of(row)?),
             &named,
             &|row| {

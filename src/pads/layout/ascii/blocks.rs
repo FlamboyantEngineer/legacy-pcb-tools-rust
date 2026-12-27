@@ -201,7 +201,7 @@ pub(in super::super) fn measure(value: &str, unit: Unit) -> Option<Coord> {
 
 /// Whether a label names the reference or the part type of its part.
 pub(in super::super) fn label_of(label: &Label) -> Named<'_> {
-    match label.text.text.trim() {
+    match label.text.content.trim() {
         "Ref.Des." | "REF-DES" | "Ref. Des." => Named::Reference,
         "Part Type" | "PARTTYPE" => Named::Type,
         name => Named::Attribute(name),

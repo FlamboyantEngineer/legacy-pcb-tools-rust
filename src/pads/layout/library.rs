@@ -57,6 +57,7 @@ fn decal(head: &[&str], lines: &mut Lines<'_>) -> Option<(String, Decal)> {
         _ => return None,
     };
     let total = |at: usize| count(head.get(at));
+    // When the decal was changed is not in the model.
     let _ = lines.take_if(|l| l.starts_with("TIMESTAMP"));
     let mut decal = Decal::default();
     for _ in 0..total(4) {
@@ -99,7 +100,7 @@ fn label(lines: &mut Lines<'_>, unit: Unit) -> Option<Label> {
     let mut text = placed(&row, unit, [3, 4, 5, 6])?;
     justify(&mut text, integer(row.get(7)).unwrap_or(0));
     text.font = font(quoted(line));
-    text.text = lines.content().unwrap_or_default().trim().to_owned();
+    text.content = lines.content().unwrap_or_default().trim().to_owned();
     Some(Label {
         text,
         value: flags & 0x20 != 0,
@@ -115,7 +116,7 @@ fn text(lines: &mut Lines<'_>, unit: Unit) -> Option<Text> {
     let mut text = placed(&row, unit, [6, 4, 5, 3])?;
     justify(&mut text, integer(row.get(7)).unwrap_or(0));
     text.font = font(quoted(line));
-    text.text = lines.content().unwrap_or_default().trim().to_owned();
+    text.content = lines.content().unwrap_or_default().trim().to_owned();
     Some(text)
 }
 

@@ -27,6 +27,7 @@ pub(super) fn pours(lines: &mut Lines<'_>, unit: Unit, notes: &mut Notes) -> Vec
         };
         let origin = unit.point(head.get(2..).unwrap_or_default());
         let origin = origin.unwrap_or_default();
+        // The circuit that it is reused from is not in the model.
         let _ = lines.take_if(|l| l.trim_start().starts_with(".REUSE."));
         let mut pieces = Vec::new();
         for _ in 0..count(head.get(4)) {
@@ -41,7 +42,7 @@ pub(super) fn pours(lines: &mut Lines<'_>, unit: Unit, notes: &mut Notes) -> Vec
             kind,
             owner: word(6),
             // The names after the owner of a thermal relief are indices.
-            net: word(7).filter(|_| kind != PourKind::Thermal),
+            net: word(7).filter(|net| kind != PourKind::Thermal && net != "-1"),
             grid: unit.read(head.get(8)).max(0),
             priority: integer(head.get(10)),
             pieces,
