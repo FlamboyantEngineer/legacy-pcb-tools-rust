@@ -88,6 +88,11 @@ pub fn identify(file_name: &str, bytes: &[u8]) -> Option<FileKind> {
 ///
 /// A board is in [`Design::board`], a schematic in [`Design::schematic`], and what a library holds in
 /// [`Design::footprints`] and [`Design::symbols`].
+///
+/// # Errors
+///
+/// When the format is unknown, its version is not supported, or the file is too damaged to open. Smaller faults are
+/// notes in [`Design::diagnostics`].
 pub fn read_any(file_name: &str, bytes: &[u8]) -> Result<Design, Error> {
     match identify(file_name, bytes).ok_or(Error::UnknownFormat)? {
         FileKind::AllegroDrawing => orcad::allegro::read(file_name, bytes),
