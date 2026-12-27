@@ -69,7 +69,7 @@ pub enum FileKind {
 
 /// What a file is, by its content. The name only decides where the content does not.
 pub fn identify(file_name: &str, bytes: &[u8]) -> Option<FileKind> {
-    if let Some(kind) = eagle::identify(file_name, bytes) {
+    if let Some(kind) = eagle::identify(bytes) {
         return Some(kind);
     }
     if orcad::capture::is_design(bytes) {

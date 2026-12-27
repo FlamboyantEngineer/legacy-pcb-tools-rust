@@ -12,14 +12,9 @@ use crate::{Error, FileKind};
 use tree::Node;
 
 /// What the file is, if it is one of EAGLE.
-pub(crate) fn identify(file_name: &str, bytes: &[u8]) -> Option<FileKind> {
-    if binary::is_binary(bytes) {
-        let extension = file_name.rsplit('.').next().unwrap_or_default();
-        return Some(match extension.to_ascii_lowercase().as_str() {
-            "sch" => FileKind::EagleSchematic,
-            "lbr" => FileKind::EagleLibrary,
-            _ => FileKind::EagleBoard,
-        });
+pub(crate) fn identify(bytes: &[u8]) -> Option<FileKind> {
+    if let Some(kind) = binary::identify(bytes) {
+        return Some(kind);
     }
     let head = bytes.get(..bytes.len().min(4096)).unwrap_or_default();
     let is_eagle = head.windows(6).any(|w| w == b"<eagle");
@@ -39,7 +34,7 @@ pub(crate) fn identify(file_name: &str, bytes: &[u8]) -> Option<FileKind> {
 
 /// Reads the file.
 pub(crate) fn read(file_name: &str, bytes: &[u8]) -> Result<Design, Error> {
-    let root = if binary::is_binary(bytes) {
+    let root = if binary::identify(bytes).is_some() {
         binary::read(bytes)?
     } else {
         tree::parse(bytes)?
@@ -52,8 +47,9 @@ pub(crate) fn read(file_name: &str, bytes: &[u8]) -> Result<Design, Error> {
     design.source.version = root.attr("version").map(str::to_owned);
     let mut notes = Notes::default();
     if let Some(board) = drawing.child("board") {
-        design.board = Some(board::board(drawing, board, &mut notes));
+        design.board = Some(board::board(file_name, drawing, board, &mut notes));
         design.source.board_file = Some(file_name.to_owned());
+        design.variants = board::variants(board, "elements");
     }
     if let Some(schematic) = drawing.child("schematic") {
         design.schematic = Some(schematic::schematic(
@@ -61,7 +57,7 @@ pub(crate) fn read(file_name: &str, bytes: &[u8]) -> Result<Design, Error> {
         ));
     }
     if let Some(library) = drawing.child("library") {
-        design.footprints = board::footprints(drawing, library, &mut notes);
+        design.footprints = board::footprints(file_name, drawing, library, &mut notes);
         design.symbols = schematic::symbols(drawing, library, &mut notes);
     }
     design.diagnostics = notes.finish();
