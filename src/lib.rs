@@ -1,0 +1,101 @@
+//! Reads the files of OrCAD, Allegro, EAGLE and PADS into the format-neutral [`ecad_model`] design, so that they show
+//! in the same viewers as a KiCad or Altium design. It only reads: nothing here writes these formats.
+//!
+//! | Format | Board | Schematic | Libraries |
+//! | --- | --- | --- | --- |
+//! | OrCAD | `.brd` of Allegro and OrCAD PCB Editor | `.dsn` of Capture | `.dra`, `.olb` |
+//! | EAGLE | `.brd` | `.sch` | `.lbr` |
+//! | PADS | `.pcb`, `.asc` | `.sch`, `.txt` | `.d`, `.c`, `.p` |
+//!
+//! [`read_any`] tells the formats apart by their content. [`identify`] only says what a file is.
+//!
+//! ```
+//! use legacy_pcb_tools::{FileKind, identify};
+//!
+//! let board = b"<?xml version=\"1.0\"?><eagle version=\"9.6.2\"><drawing><board/></drawing></eagle>";
+//! assert_eq!(identify("clock.brd", board), Some(FileKind::EagleBoard));
+//! ```
+//!
+//! # Conventions
+//!
+//! Lengths are integer nanometres, Y up, angles in degrees counter-clockwise. Input is taken from memory only, so the
+//! crate also runs in a browser. Damaged input never panics. What a reader left out is in
+//! [`Design::diagnostics`], with a stable code. The requirements are in the
+//! [specification](https://github.com/FlamboyantEngineer/legacy-pcb-tools-rust/tree/main/specs).
+
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::print_stderr,
+        clippy::print_stdout,
+        clippy::unwrap_in_result,
+        clippy::unwrap_used
+    )
+)]
+#![forbid(unsafe_code)]
+
+mod compound;
+mod eagle;
+mod error;
+mod notes;
+mod orcad;
+mod pads;
+mod text;
+
+use ecad_model::Design;
+
+pub use error::Error;
+
+/// What a file is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum FileKind {
+    /// A board or a package symbol of Allegro or OrCAD PCB Editor (`.brd`, `.dra`).
+    AllegroDrawing,
+    /// A design or a symbol library of OrCAD Capture (`.dsn`, `.olb`).
+    CaptureDesign,
+    /// An EAGLE board (`.brd`).
+    EagleBoard,
+    /// An EAGLE schematic (`.sch`).
+    EagleSchematic,
+    /// An EAGLE library with footprints and symbols (`.lbr`).
+    EagleLibrary,
+    /// A PADS Layout board, binary or ASCII (`.pcb`, `.asc`), or its library of decals (`.d`).
+    PadsLayout,
+    /// A PADS Logic schematic, binary or ASCII (`.sch`, `.txt`), or its libraries of symbols and part types
+    /// (`.c`, `.p`).
+    PadsLogic,
+}
+
+/// What a file is, by its content. The name only decides where the content does not.
+pub fn identify(file_name: &str, bytes: &[u8]) -> Option<FileKind> {
+    if let Some(kind) = eagle::identify(file_name, bytes) {
+        return Some(kind);
+    }
+    if orcad::capture::is_design(bytes) {
+        return Some(FileKind::CaptureDesign);
+    }
+    if pads::layout::is_layout(file_name, bytes) {
+        return Some(FileKind::PadsLayout);
+    }
+    if pads::logic::is_logic(file_name, bytes) {
+        return Some(FileKind::PadsLogic);
+    }
+    orcad::allegro::is_drawing(bytes).then_some(FileKind::AllegroDrawing)
+}
+
+/// Reads one file of any of the formats.
+///
+/// A board is in [`Design::board`], a schematic in [`Design::schematic`], and what a library holds in
+/// [`Design::footprints`] and [`Design::symbols`].
+pub fn read_any(file_name: &str, bytes: &[u8]) -> Result<Design, Error> {
+    match identify(file_name, bytes).ok_or(Error::UnknownFormat)? {
+        FileKind::AllegroDrawing => orcad::allegro::read(file_name, bytes),
+        FileKind::CaptureDesign => orcad::capture::read(file_name, bytes),
+        FileKind::EagleBoard | FileKind::EagleSchematic | FileKind::EagleLibrary => {
+            eagle::read(file_name, bytes)
+        }
+        FileKind::PadsLayout => pads::layout::read(file_name, bytes),
+        FileKind::PadsLogic => pads::logic::read(file_name, bytes),
+    }
+}
