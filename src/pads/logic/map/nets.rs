@@ -277,7 +277,10 @@ fn add_reference(
     let decal = part_type
         .and_then(|t| t.variants.get(*variant).or(t.variants.first()))
         .and_then(|v| library.decal(&v.decal));
-    if let Some(decal) = decal {
+    if decal.is_none() {
+        map.notes.add(super::missing_decal(), &reference.net);
+    }
+    if let Some(decal) = decal.filter(|decal| library.affords(decal, map.notes)) {
         let frame = Frame::new(reference.at, reference.rotation, reference.mirror);
         label.graphics = decal
             .pieces
@@ -287,14 +290,6 @@ fn add_reference(
         let texts = decal.texts.iter();
         let texts = texts.map(|t| map.letters.text(&frame, &t.place, &t.text));
         map.sheet.texts.extend(texts);
-    } else {
-        map.notes.add(
-            Diagnostic::warning(
-                "pads.sch.missing-decal",
-                "The drawing of a symbol is not in the file. Only its pins or its name are shown.",
-            ),
-            &reference.net,
-        );
     }
     if let Some(text) = text {
         if !attach_name(&mut label, &text) {
@@ -325,7 +320,7 @@ fn attach_name(label: &mut NetLabel, text: &Text) -> bool {
     attached.length = Some(length);
     let near = |drawn: Text| {
         let gap = middle(&drawn).distance(middle(text));
-        drawn.rotation == text.rotation && gap <= text.style.height as f64 * 0.6
+        (drawn.rotation - text.rotation).abs() < 1e-6 && gap <= text.style.height as f64 * 0.6
     };
     let fits = length > 0 && attached.artwork_text().is_some_and(near);
     if fits {

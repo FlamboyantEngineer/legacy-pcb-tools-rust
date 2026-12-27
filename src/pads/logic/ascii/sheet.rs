@@ -29,7 +29,7 @@ fn part(line: &str, lines: &mut Lines<'_>) -> Part {
     let mut fields = Fields::new(line);
     let mut part = Part {
         reference: fields.word().to_owned(),
-        part_type: fields.word().to_owned(),
+        type_name: fields.word().to_owned(),
         at: fields.point(),
         rotation: fields.number(),
         mirror: fields.integer() as u8 & 3,

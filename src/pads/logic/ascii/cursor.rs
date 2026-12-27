@@ -163,16 +163,16 @@ pub(super) fn upright(angle: f64) -> bool {
     } else {
         angle
     };
-    angle.abs() == 1.0 || (45.0..135.0).contains(&angle.rem_euclid(180.0))
+    (angle.abs() - 1.0).abs() < 1e-6 || (45.0..135.0).contains(&angle.rem_euclid(180.0))
 }
 
-/// A font such as `"Bold Italic Arial"`. Nothing means that the file is older than its fonts.
+/// A font such as `"Bold Italic Arial"`. A text without one has the default font of the design.
 pub(super) fn font(text: &str) -> FontChoice {
     let mut rest = text.trim().trim_matches('"').trim();
-    if rest.is_empty() || rest.contains("Stroke Font") {
+    if rest.contains("Stroke Font") {
         return FontChoice::Stroke;
     }
-    if rest == "Default Font" {
+    if rest.is_empty() || rest == "Default Font" {
         return FontChoice::Default;
     }
     let mut font = Font::default();
@@ -230,6 +230,6 @@ mod tests {
         assert_eq!(font("Regular Arial"), named("Arial", false, false));
         assert_eq!(font("\"Default Font\""), FontChoice::Default);
         assert_eq!(font("Regular <PADS Stroke Font>"), FontChoice::Stroke);
-        assert_eq!(font(""), FontChoice::Stroke);
+        assert_eq!(font(""), FontChoice::Default);
     }
 }

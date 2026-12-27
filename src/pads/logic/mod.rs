@@ -1,6 +1,7 @@
 //! Schematics, symbols and part types of PADS Logic.
 
 mod ascii;
+mod binary;
 mod codepage;
 mod data;
 mod map;
@@ -13,7 +14,7 @@ use ascii::TextKind;
 
 /// Whether the bytes are a schematic or a library of symbols or part types.
 pub(crate) fn is_logic(_file_name: &str, bytes: &[u8]) -> bool {
-    ascii::kind(bytes).is_some()
+    ascii::kind(bytes).is_some() || binary::version(bytes).is_some()
 }
 
 /// Reads the file.
@@ -30,7 +31,10 @@ pub(crate) fn read(file_name: &str, bytes: &[u8]) -> Result<Design, Error> {
             let (version, decals, types) = ascii::read_library(&text);
             map::library(file_name, version, &decals, &types, &mut notes)
         }
-        None => return Err(Error::UnknownFormat),
+        None => {
+            let source = binary::read(bytes, &mut notes)?;
+            map::design(file_name, source, &mut notes)
+        }
     };
     design.diagnostics = notes.finish();
     Ok(design)

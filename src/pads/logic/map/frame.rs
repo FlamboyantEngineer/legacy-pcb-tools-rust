@@ -6,7 +6,7 @@ use ecad_model::geometry::{
 };
 use ecad_model::schematic::SchGraphic;
 
-use super::super::data::{Font, FontChoice, LabelSpot, Piece, PieceKind, PinText, TextPlace};
+use super::super::data::{Font, FontChoice, Piece, PieceKind, TextPlace};
 
 /// Average width of a character as a part of its height, to find the middle of a text.
 const ADVANCE: f64 = 0.75;
@@ -160,6 +160,23 @@ pub(super) fn stroke(width: Coord, dash: Dash) -> Stroke {
     }
 }
 
+/// The height of a line of a font as a part of its size, as Windows measures it.
+fn line_ratio(family: &str) -> f64 {
+    let family = family.to_ascii_lowercase();
+    let known = [
+        ("verdana", 1.215),
+        ("tahoma", 1.207),
+        ("courier", 1.133),
+        ("times", 1.107),
+        ("arial", 1.117),
+    ];
+    let found = known.iter().find(|(name, _)| family.contains(name));
+    found.map_or(1.15, |(_, ratio)| *ratio)
+}
+
+/// The capitals of the stroke font as a share of the height of a text, as in the board files of the same program.
+const STROKE_CAPITALS: f64 = 0.75;
+
 /// Makes texts with the fonts of the design.
 pub(super) struct Lettering {
     pub default_font: Option<Font>,
@@ -191,7 +208,8 @@ impl Lettering {
         }
     }
 
-    /// Size and font. The height of a font is that of its em square, and the model wants the height of its capitals.
+    /// Size and font. The height of a text in a font is that of a whole line, from the highest ascender to the lowest
+    /// descender, and the model wants the height of its capitals.
     fn style(&self, place: &TextPlace) -> TextStyle {
         let font = match &place.font {
             FontChoice::Stroke => None,
@@ -207,25 +225,15 @@ impl Lettering {
             style.bold = font.bold;
             style.italic = font.italic;
         } else {
+            // The drawers replace a stroke font with a serif face under the other metrics.
+            style.metrics = TextMetrics::KiCad;
             style.thickness = place.width.max(0);
         }
-        let ratio = FontFamily::of(&style).cap_ratio();
+        let ratio = style.font.as_deref().map_or(STROKE_CAPITALS, |family| {
+            FontFamily::of(&style).cap_ratio() / line_ratio(family)
+        });
         style.height = (place.height.max(0) as f64 * ratio).round() as Coord;
         style
-    }
-}
-
-impl LabelSpot {
-    /// The place with the size and the font of the pin numbers or names.
-    pub(super) fn with_look(self, look: &PinText) -> TextPlace {
-        TextPlace {
-            at: self.at,
-            upright: self.upright,
-            justification: self.justification,
-            height: look.height,
-            width: look.width,
-            font: look.font.clone(),
-        }
     }
 }
 
@@ -283,6 +291,8 @@ pub(super) fn middle(text: &Text) -> Point {
 mod tests {
     use super::*;
     use crate::pads::logic::data::{Arc, Corner, mils};
+    use HAlign::{Left, Right};
+    use VAlign::{Bottom, Top};
 
     #[test]
     fn mirrored_texts_stay_readable() {
@@ -300,8 +310,6 @@ mod tests {
             let style = &text.style;
             (text.position, text.rotation, style.h_align, style.v_align)
         };
-        use HAlign::{Left, Right};
-        use VAlign::{Bottom, Top};
         assert_eq!(
             drawn(0.0, 0, false, 0),
             (Point::new(100, 20), 0.0, Left, Bottom)

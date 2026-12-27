@@ -110,7 +110,25 @@ fn terminals(lines: &mut Lines<'_>, count: usize) -> Vec<Terminal> {
         });
         lines.next_if(|line| line.starts_with('P'));
     }
+    let is_layout_code = |spot: &LabelSpot| spot.justification >= 16;
+    if terminals
+        .iter()
+        .any(|t| is_layout_code(&t.number) || is_layout_code(&t.name))
+    {
+        terminals.iter_mut().for_each(from_layout_codes);
+    }
     terminals
+}
+
+/// Library generators write the terminals with the codes of a board: the mirror flags are 2 and 4, and a justification
+/// has its horizontal place in the low four bits and its vertical place in the next four. Values from 16 exist only there.
+fn from_layout_codes(terminal: &mut Terminal) {
+    terminal.mirror >>= 1;
+    for spot in [&mut terminal.number, &mut terminal.name] {
+        let horizontal = [0, 4, 1].get(usize::from(spot.justification & 15));
+        let vertical = [0, 8, 2].get(usize::from(spot.justification >> 4));
+        spot.justification = horizontal.unwrap_or(&0) | vertical.unwrap_or(&0);
+    }
 }
 
 /// `x y rotation justification`.
@@ -242,6 +260,8 @@ fn part_type_line(part: &mut PartType, line: &str, lines: &mut Lines<'_>) {
             let count = fields.count();
             part.variants = variants(lines, count);
         }
+        // A supply repeats its nets here.
+        "SIGPIN" if special_kind(&part.name).is_some() => {}
         "SIGPIN" => part.signal_pins.extend(signal_pin(fields.rest())),
         // Pins of the footprint that share a pin of the gate, such as `1,2,3`. The gate has the number without commas.
         _ if word.contains(',') => {

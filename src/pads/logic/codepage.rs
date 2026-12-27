@@ -53,7 +53,7 @@ mod tests {
         );
         assert_eq!(decode(b"\xD0\xE5\xE7", Some(1251), &mut notes), "Рез");
         assert_eq!(decode(b"\xB5F", None, &mut notes), "µF");
-        assert!(notes.finish().is_empty());
+        assert_eq!(notes.finish(), []);
         let mut notes = Notes::default();
         decode(b"\xB5F", Some(936), &mut notes);
         assert_eq!(notes.finish()[0].items, ["CP936"]);

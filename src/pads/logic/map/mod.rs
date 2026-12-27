@@ -4,6 +4,7 @@ mod frame;
 mod nets;
 mod symbol;
 
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 
 use ecad_model::geometry::{Coord, Point, Size, Text, mil, mm};
@@ -17,6 +18,8 @@ use crate::notes::Notes;
 use frame::{Frame, Lettering};
 use symbol::{Body, PinLook};
 
+/// Most lines, corners, texts and pins of placed decals. A large design has some hundred thousand.
+const MAX_DRAWN: usize = 4_000_000;
 /// Distance between the pins of a symbol that has no decal, in mils.
 const PIN_PITCH: f64 = 100.0;
 
@@ -32,18 +35,51 @@ const OWN_FRAME: PageFrame = PageFrame {
     text_font: None,
 };
 
+/// Whether a wire that ends at `end` reaches a pin.
+pub(super) fn meets(pin: Point, end: Point) -> bool {
+    nets::meets(pin, end)
+}
+
+/// The pins of a placed part with their numbers, in the order of its gate. `decals` has the one that it shows.
+pub(super) fn pin_places(
+    part: &Part,
+    part_type: &PartType,
+    decals: &[Decal],
+) -> Vec<(Point, String)> {
+    let placed = symbol::resolve(part, part_type);
+    let decal = decals
+        .iter()
+        .find(|decal| Some(decal.name.as_str()) == placed.decal);
+    let frame = Frame::new(part.at, part.rotation, part.mirror);
+    let terminals = decal.map_or(&[][..], |decal| &decal.terminals);
+    let places = terminals.iter().map(|terminal| frame.point(terminal.at));
+    places
+        .zip(placed.pins.iter().map(|pin| pin.number.clone()))
+        .collect()
+}
+
 /// The decals and part types of a design by name. Those of the sheet itself come first, since each sheet has a copy.
 struct Library<'a> {
     decals: HashMap<&'a str, &'a Decal>,
     part_types: HashMap<&'a str, &'a PartType>,
+    /// How many items a decal draws, by its name.
+    costs: RefCell<HashMap<String, usize>>,
+    /// How many items may still be drawn.
+    left: &'a Cell<usize>,
 }
 
 impl<'a> Library<'a> {
-    fn new(own: &'a data::Sheet, all: &'a [data::Sheet]) -> Self {
-        let mut library = Self {
+    fn empty(left: &'a Cell<usize>) -> Self {
+        Self {
             decals: HashMap::new(),
             part_types: HashMap::new(),
-        };
+            costs: RefCell::default(),
+            left,
+        }
+    }
+
+    fn new(own: &'a data::Sheet, all: &'a [data::Sheet], left: &'a Cell<usize>) -> Self {
+        let mut library = Self::empty(left);
         for sheet in std::iter::once(own).chain(all) {
             library.add(&sheet.decals, &sheet.part_types);
         }
@@ -61,6 +97,35 @@ impl<'a> Library<'a> {
 
     fn decal(&self, name: &str) -> Option<&'a Decal> {
         self.decals.get(name).copied()
+    }
+
+    /// Whether a decal may be drawn once more. A small file can place a large decal very often.
+    fn affords(&self, decal: &Decal, notes: &mut Notes) -> bool {
+        let mut costs = self.costs.borrow_mut();
+        let known = costs.get(&decal.name).copied();
+        let cost = known.unwrap_or_else(|| {
+            let corners = |decal: &Decal| -> usize {
+                let pieces = decal.pieces.iter();
+                pieces.map(|piece| piece.corners.len() + 1).sum()
+            };
+            let terminals = decal.terminals.iter();
+            let pins = terminals.map(|t| 1 + self.decal(&t.pin_decal).map_or(0, corners));
+            let cost = corners(decal) + decal.texts.len() + pins.sum::<usize>();
+            costs.insert(decal.name.clone(), cost);
+            cost
+        });
+        let left = self.left.get().checked_sub(cost);
+        self.left.set(left.unwrap_or(0));
+        if left.is_none() {
+            notes.add(
+                Diagnostic::warning(
+                    "pads.sch.too-large",
+                    "The file has more drawings than can be shown. Some symbols have only their pins.",
+                ),
+                &decal.name,
+            );
+        }
+        left.is_some()
     }
 
     /// The decal of a placed gate. Other programs write only one decal of a part type that has several, so one that
@@ -126,7 +191,10 @@ impl PinEnds<'_> {
             let gate_pin = known.iter().find(|pin| pin.number == number);
             pins.push(Pin {
                 number: number.to_owned(),
-                name: gate_pin.map(|pin| pin.name.clone()).unwrap_or_default(),
+                pad_numbers: symbol::pads(number),
+                name: gate_pin
+                    .map(|pin| symbol::overbars(&pin.name))
+                    .unwrap_or_default(),
                 electrical: symbol::electrical(gate_pin.map_or('U', |pin| pin.kind)),
                 position,
                 ..Pin::default()
@@ -181,9 +249,10 @@ pub(super) fn design(file_name: &str, mut source: data::Schematic, notes: &mut N
             &source.settings.paper,
         );
     }
+    let left = Cell::new(MAX_DRAWN);
     let mut hidden_pins = HiddenPins::default();
     for (index, sheet) in source.sheets.iter().enumerate() {
-        let library = Library::new(sheet, &source.sheets);
+        let library = Library::new(sheet, &source.sheets, &left);
         let mut map = SheetMap {
             sheet: Sheet {
                 name: sheet_name(sheet, index),
@@ -205,12 +274,15 @@ pub(super) fn design(file_name: &str, mut source: data::Schematic, notes: &mut N
         nets::add(&mut map, sheet, &library, &pins);
         map.add_images(&source.objects, index);
         if let Some(parent) = sheet.parent {
+            let mut sheets = source.sheets.iter().enumerate();
+            let above = sheets.find(|(_, sheet)| sheet.number == parent);
+            let above = above.map_or_else(|| parent.to_string(), |(i, sheet)| sheet_name(sheet, i));
             map.notes.add(
                 Diagnostic::info(
                     "pads.sch.hierarchy",
                     "Sheets below other sheets are shown beside them.",
                 ),
-                format!("{} below sheet {parent}", map.sheet.name),
+                format!("{} below {above}", map.sheet.name),
             );
         }
         schematic.sheets.push(map.sheet);
@@ -389,13 +461,13 @@ impl SheetMap<'_, '_> {
         ends: &PinEnds<'_>,
         hidden_pins: &mut HiddenPins,
     ) -> SchSymbol {
-        let part_type = library.part_type(&part.part_type);
+        let part_type = library.part_type(&part.type_name);
         let unknown = PartType::default();
         let placed = symbol::resolve(part, part_type.unwrap_or(&unknown));
         let mut symbol = symbol::symbol(part, part_type, &placed);
         let frame = ends.frame;
         // Without its part type, the drawing can still have the same name.
-        let name = placed.decal.unwrap_or(&part.part_type);
+        let name = placed.decal.unwrap_or(&part.type_name);
         let placement = library.placed_decal(name, &placed.pins, ends);
         let decal = match placement {
             Placement::Own(decal) => Some(decal),
@@ -408,9 +480,12 @@ impl SheetMap<'_, '_> {
                     .add(note, format!("{}: {name} {}", part.reference, decal.name));
                 Some(decal)
             }
-            Placement::Missing => None,
+            Placement::Missing => {
+                self.notes.add(missing_decal(), &part.reference);
+                None
+            }
         };
-        if let Some(decal) = decal {
+        if let Some(decal) = decal.filter(|decal| library.affords(decal, self.notes)) {
             let look = PinLook {
                 number: &part.number_look,
                 name: &part.name_look,
@@ -422,13 +497,6 @@ impl SheetMap<'_, '_> {
             fill(&mut symbol, body);
         } else {
             symbol.pins = ends.pins(&placed.pins);
-            self.notes.add(
-                Diagnostic::warning(
-                    "pads.sch.missing-decal",
-                    "The drawing of a symbol is not in the file. Only its pins or its name are shown.",
-                ),
-                &part.reference,
-            );
         }
         let labels = if self.labels_on_sheet {
             Frame::moved(part.at)
@@ -458,6 +526,13 @@ impl SheetMap<'_, '_> {
     }
 }
 
+fn missing_decal() -> Diagnostic {
+    Diagnostic::warning(
+        "pads.sch.missing-decal",
+        "The drawing of a symbol is not in the file. Only its pins or its name are shown.",
+    )
+}
+
 /// Puts a drawn decal into a symbol.
 fn fill(symbol: &mut SchSymbol, body: Body) {
     symbol.graphics = body.graphics;
@@ -475,10 +550,8 @@ pub(super) fn library(
     notes: &mut Notes,
 ) -> Design {
     let letters = Lettering { default_font: None };
-    let mut library = Library {
-        decals: HashMap::new(),
-        part_types: HashMap::new(),
-    };
+    let left = Cell::new(MAX_DRAWN);
+    let mut library = Library::empty(&left);
     library.add(decals, part_types);
     let mut symbols = Vec::new();
     for part_type in part_types {
@@ -493,6 +566,9 @@ pub(super) fn library(
     let terminals = decals.iter().flat_map(|decal| &decal.terminals);
     used.extend(terminals.map(|terminal| terminal.pin_decal.as_str()));
     for decal in decals.iter().filter(|d| !used.contains(d.name.as_str())) {
+        if !library.affords(decal, notes) {
+            break;
+        }
         let mut symbol = SchSymbol {
             lib_id: decal.name.clone(),
             unit: 1,
@@ -547,7 +623,7 @@ fn library_part(
     notes: &mut Notes,
 ) -> SchSymbol {
     let part = Part {
-        part_type: part_type.name.clone(),
+        type_name: part_type.name.clone(),
         ..Part::default()
     };
     let placed = symbol::resolve(&part, part_type);
@@ -572,9 +648,8 @@ fn library_part(
     };
     symbol.unit_count = u32::try_from(units.len().max(1)).unwrap_or(u32::MAX);
     for (index, (name, pins)) in units.into_iter().enumerate() {
-        let body = if let Some(decal) = library.decal(name) {
-            unit_body(decal, pins, library, letters)
-        } else {
+        let decal = library.decal(name);
+        if decal.is_none() {
             notes.add(
                 Diagnostic::info(
                     "pads.lib.missing-decal",
@@ -582,7 +657,10 @@ fn library_part(
                 ),
                 format!("{} {name}", part_type.name).trim(),
             );
-            box_body(pins)
+        }
+        let body = match decal.filter(|decal| library.affords(decal, notes)) {
+            Some(decal) => unit_body(decal, pins, library, letters),
+            None => box_body(pins),
         };
         if index == 0 {
             fill(&mut symbol, body);
@@ -629,7 +707,8 @@ fn box_body(pins: &[data::GatePin]) -> Body {
         let x = half + 2 * pitch;
         Pin {
             number: pin.number.clone(),
-            name: pin.name.clone(),
+            pad_numbers: symbol::pads(&pin.number),
+            name: symbol::overbars(&pin.name),
             position: Point::new(if left { -x } else { x }, y),
             direction: if left { 0.0 } else { 180.0 },
             length: 2 * pitch,

@@ -1,11 +1,13 @@
 //! Parts and their gates as symbols.
 
+use std::borrow::Cow;
+
 use ecad_model::geometry::{Coord, HAlign, Point, Text, normalize_degrees};
 use ecad_model::schematic::{Field, FieldRole, Pin, PinElectrical, SchGraphic, SchSymbol};
 
 use super::super::data::{
     Decal, Gate, GatePin, Label, LabelSpot, Part, PartKind, PartType, Piece, PieceKind, PinText,
-    Terminal, hidden,
+    Terminal, hidden, mils,
 };
 use super::Library;
 use super::frame::{Frame, Lettering, middle};
@@ -89,13 +91,15 @@ struct PinDrawing<'a> {
 impl PinDrawing<'_> {
     /// Adds the pin, the rest of its drawing and those of its labels that the model cannot place.
     fn add(&self, pin: &GatePin, library: &Library<'_>, body: &mut Body) {
-        let mut lead = Point::ZERO;
-        if let Some(decal) = library.decal(&self.terminal.pin_decal) {
+        let lead = if let Some(decal) = library.decal(&self.terminal.pin_decal) {
             let mut rest = decal.pieces.clone();
-            lead = take_lead(&mut rest);
+            let lead = take_lead(&mut rest);
             let drawn = rest.iter().flat_map(|p| self.frame.graphics(p));
             body.graphics.extend(drawn);
-        }
+            lead
+        } else {
+            standard_lead(&self.terminal.pin_decal)
+        };
         let along = if lead == Point::ZERO {
             Point::new(1, 0)
         } else {
@@ -104,8 +108,8 @@ impl PinDrawing<'_> {
         let look = self.look;
         let mut placed = Pin {
             number: pin.number.clone(),
-            pad_numbers: Vec::new(),
-            name: pin.name.clone(),
+            pad_numbers: pads(&pin.number),
+            name: overbars(&pin.name),
             description: String::new(),
             position: self.frame.origin(),
             direction: self.frame.angle(along),
@@ -134,7 +138,7 @@ impl PinDrawing<'_> {
         let text = self.letters.text(&self.frame, &place, &pin.name);
         let (along, _) = across(pin, text.position);
         let (_, off_axis) = across(pin, middle(&text));
-        let forward = pin.direction < 90.0 || pin.direction > 270.0 || pin.direction == 90.0;
+        let forward = !(90.5..=270.5).contains(&pin.direction);
         let toward_body = match text.style.h_align {
             HAlign::Left => forward,
             HAlign::Right => !forward,
@@ -176,6 +180,19 @@ impl PinDrawing<'_> {
     }
 }
 
+/// A pin name with its bar in the notation of the model: `\RD` is `~{RD}` and `R/\W\` is `R/~{W}`. A backslash starts
+/// the bar and the next one ends it.
+pub(super) fn overbars(name: &str) -> String {
+    if !name.contains('\\') || name.contains(['{', '}']) {
+        return name.to_owned();
+    }
+    let part = |(index, part): (usize, &str)| match (index % 2, part) {
+        (0, _) | (_, "") => part.to_owned(),
+        _ => format!("~{{{part}}}"),
+    };
+    name.split('\\').enumerate().map(part).collect()
+}
+
 /// Whether a text runs in the direction in which the model writes along a pin.
 fn runs_along(pin: &Pin, text: &Text) -> bool {
     (pin.direction % 180.0 - text.rotation).abs() < 0.1
@@ -187,6 +204,27 @@ fn across(pin: &Pin, p: Point) -> (Coord, Coord) {
     let local = (p - pin.position).rotated(Point::ZERO, -pin.direction);
     let turned = pin.direction >= 180.0;
     (local.x, if turned { -local.y } else { local.y })
+}
+
+/// The pads of a pin whose number is a list such as `1,2,3`.
+pub(super) fn pads(number: &str) -> Vec<String> {
+    if number.contains(',') {
+        let pads = number.split(',').filter(|pad| !pad.is_empty());
+        pads.map(str::to_owned).collect()
+    } else {
+        Vec::new()
+    }
+}
+
+/// The lead of the pin decals that the program brings along. A library uses them and does not hold them.
+fn standard_lead(name: &str) -> Point {
+    let (x, y) = match name {
+        "PIN" | "PINB" | "PCLK" | "PCLKB" | "PINIEB" | "PINORB" => (200.0, 0.0),
+        "PINSHORT" => (100.0, 0.0),
+        "PINVRTS" => (0.0, -100.0),
+        _ => (0.0, 0.0),
+    };
+    Point::new(mils(x), mils(y))
 }
 
 /// Takes the straight line that starts at the connection point out of the pieces of a pin decal.
@@ -265,7 +303,7 @@ pub(super) struct Placed<'a> {
     pub unit: usize,
     pub units: usize,
     pub decal: Option<&'a str>,
-    pub pins: Vec<GatePin>,
+    pub pins: Cow<'a, [GatePin]>,
 }
 
 /// Finds the gate or the connector pin that a part shows.
@@ -293,12 +331,12 @@ pub(super) fn resolve<'a>(part: &'a Part, part_type: &'a PartType) -> Placed<'a>
             unit: unit.unwrap_or(0),
             units: pins.len(),
             decal: variant.map(|v| v.decal.as_str()),
-            pins: vec![GatePin {
+            pins: Cow::Owned(vec![GatePin {
                 number: suffix.to_owned(),
                 kind: variant.map_or('U', |v| v.kind),
                 name: known.map(|pin| pin.name.clone()).unwrap_or_default(),
                 swap: 0,
-            }],
+            }]),
         };
     }
     let gates = &part_type.gates;
@@ -310,7 +348,7 @@ pub(super) fn resolve<'a>(part: &'a Part, part_type: &'a PartType) -> Placed<'a>
             unit,
             units: pins.len(),
             decal: gates.first().and_then(alternate),
-            pins: pins.get(unit).cloned().into_iter().collect(),
+            pins: Cow::Borrowed(pins.get(unit..=unit).unwrap_or_default()),
         };
     }
     let unit = gate_index(suffix).filter(|&i| i < gates.len());
@@ -324,7 +362,7 @@ pub(super) fn resolve<'a>(part: &'a Part, part_type: &'a PartType) -> Placed<'a>
         unit,
         units: gates.len().max(1),
         decal: gate.and_then(alternate),
-        pins: gate.map(|g| g.pins.clone()).unwrap_or_default(),
+        pins: Cow::Borrowed(gate.map_or(&[], |g| &g.pins)),
     }
 }
 
@@ -342,8 +380,8 @@ pub(super) fn symbol(part: &Part, part_type: Option<&PartType>, placed: &Placed<
     let filled = |name| find(name).filter(|value| !value.trim().is_empty());
     let mut symbol = SchSymbol {
         designator: placed.designator.to_owned(),
-        value: filled("Value").unwrap_or(&part.part_type).to_owned(),
-        lib_id: part.part_type.clone(),
+        value: filled("Value").unwrap_or(&part.type_name).to_owned(),
+        lib_id: part.type_name.clone(),
         footprint: filled("PCB DECAL").map(str::to_owned),
         position: part.at,
         rotation: normalize_degrees(part.rotation),
@@ -407,7 +445,7 @@ pub(super) fn fields(
                 } else {
                     FieldRole::Value
                 };
-                (role, &part.part_type, hidden::PART_TYPE)
+                (role, &part.type_name, hidden::PART_TYPE)
             }
             // A place that is not used.
             "*" | "" => return None,
@@ -438,6 +476,15 @@ pub(super) fn plain_field(text: Text) -> Field {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_backslash_starts_and_ends_a_bar() {
+        // LG-PSCH-3.6
+        assert_eq!(overbars("\\RESET"), "~{RESET}");
+        assert_eq!(overbars("(\\SS\\/PCINT0)PB0"), "(~{SS}/PCINT0)PB0");
+        assert_eq!(overbars("A{0}\\"), "A{0}\\");
+        assert_eq!(overbars("D7"), "D7");
+    }
 
     #[test]
     fn designators_lose_their_gate() {

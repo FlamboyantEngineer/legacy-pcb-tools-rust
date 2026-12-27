@@ -103,11 +103,21 @@ pub(super) fn pieces(lines: &mut Lines<'_>, count: usize) -> Vec<Piece> {
         pieces.push(Piece {
             kind,
             width: fields.length(),
-            dash: dash(fields.integer()),
+            dash: dash(line_style(&mut fields)),
             corners: self::corners(lines, corners),
         });
     }
     pieces
+}
+
+/// The style is the last number. A library puts the layer before it.
+fn line_style(fields: &mut Fields<'_>) -> i64 {
+    let first = fields.integer();
+    if fields.is_number() {
+        fields.integer()
+    } else {
+        first
+    }
 }
 
 fn piece_kind(line: &str) -> Option<PieceKind> {

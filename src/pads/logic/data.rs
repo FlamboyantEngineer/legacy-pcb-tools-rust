@@ -77,10 +77,10 @@ pub(super) struct Font {
 /// Which font a text has.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(super) enum FontChoice {
-    /// The stroke font of the program: files before version 2005 know no other.
-    #[default]
+    /// The stroke font of the program.
     Stroke,
-    /// The default font of the design.
+    /// The default font of the design. Files before version 2005 have none, so that it is the stroke font.
+    #[default]
     Default,
     /// A font of its own.
     Named(Font),
@@ -275,7 +275,7 @@ pub(super) struct Variant {
 pub(super) struct Part {
     /// The designator as drawn, with the gate or the pin: `U1-A`, `J1-3`.
     pub reference: String,
-    pub part_type: String,
+    pub type_name: String,
     pub at: Point,
     pub rotation: f64,
     /// Bit 1 mirrors left to right, bit 2 top to bottom, after the part is turned.
@@ -360,6 +360,20 @@ pub(super) struct EmbeddedObject {
     pub max: Point,
     pub mime: &'static str,
     pub data: Vec<u8>,
+}
+
+impl LabelSpot {
+    /// The place with the size and the font of the pin numbers or names.
+    pub(super) fn with_look(self, look: &PinText) -> TextPlace {
+        TextPlace {
+            at: self.at,
+            upright: self.upright,
+            justification: self.justification,
+            height: look.height,
+            width: look.width,
+            font: look.font.clone(),
+        }
+    }
 }
 
 /// The part type that carries the drawings of supplies or off-page references, by its name.
