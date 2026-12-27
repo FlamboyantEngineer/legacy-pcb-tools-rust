@@ -29,3 +29,18 @@ builds for `wasm32-unknown-unknown`. Lengths are integer nanometres with Y up. A
 - **LG-CORE-1.4** Text is UTF-8 where it is valid UTF-8, and Windows-1252 otherwise, unless the file names a code page.
 - **LG-CORE-1.5** What a reader left out is in `Design::diagnostics`, once for each code, with the number of times and
   the items. A code reads `format.document.what` and stays the same between versions.
+
+## Designs among files
+
+None of the programs keeps a file that says which board belongs to which schematic.
+
+- **LG-CORE-2.1** `find_designs` finds every board, schematic and library of these formats among other files, by content.
+  Text files whose first bytes are not those of PADS are not read further, and a file of another program with one of these
+  endings is passed over.
+- **LG-CORE-2.2** A board and a schematic are one design when they have one name in one folder; or one name in folders of
+  which one is inside the other, when no other board or schematic has the name; or when they are the only board and
+  the only schematic in their folder.
+- **LG-CORE-2.3** EAGLE files go with EAGLE files only. A PADS board can go with a Capture schematic.
+- **LG-CORE-2.4** `open_design` gives a pair as one design. Its source is that of the board. If one of the two cannot be
+  opened, the other one is given with the note `legacy.design.file`. If neither can, it is an error.
+- **LG-CORE-2.5** Without `DesignOptions::board` the board of a pair is not read.

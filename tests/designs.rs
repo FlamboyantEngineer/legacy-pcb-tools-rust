@@ -1,0 +1,219 @@
+//! Finding designs among many files, and opening them.
+
+use std::collections::BTreeMap;
+
+use ecad_model::files::FoundKind::{self, Document, Library, WithoutProject};
+use ecad_model::{Severity, SourceFormat};
+use legacy_pcb_tools::{
+    DesignOptions, Error, FileKind, find_designs, find_designs_with, open_design,
+};
+
+const EAGLE_BOARD: &str =
+    r#"<eagle version="9.6.2"><drawing><board><plain/></board></drawing></eagle>"#;
+const EAGLE_SHEET: &str = r#"<eagle version="9.6.2"><drawing><schematic><sheets><sheet/></sheets></schematic></drawing></eagle>"#;
+const PADS_BOARD: &[u8] = include_bytes!("samples/pads-layout/arcs.asc");
+const PADS_SHEET: &[u8] = include_bytes!("samples/pads-logic/blinker.txt");
+const CAPTURE: &[u8] = include_bytes!("samples/capture/breakout-power.DSN");
+
+type Files = BTreeMap<String, Vec<u8>>;
+
+fn files(list: &[(&str, &[u8])]) -> Files {
+    let list = list
+        .iter()
+        .map(|(path, bytes)| ((*path).to_owned(), bytes.to_vec()));
+    list.collect()
+}
+
+/// What is found among files of which only the kind is known.
+fn found(list: &[(&str, FileKind)]) -> Vec<(FoundKind, Vec<String>)> {
+    let paths: Vec<&str> = list.iter().map(|(path, _)| *path).collect();
+    let kind_of = |path: &str| list.iter().find(|(p, _)| *p == path).map(|(_, kind)| *kind);
+    let designs = find_designs_with(&paths, kind_of);
+    designs.into_iter().map(|d| (d.kind, d.files)).collect()
+}
+
+fn pair(board: &str, schematic: &str) -> (FoundKind, Vec<String>) {
+    (WithoutProject, vec![board.to_owned(), schematic.to_owned()])
+}
+
+fn alone(kind: FoundKind, path: &str) -> (FoundKind, Vec<String>) {
+    (kind, vec![path.to_owned()])
+}
+
+#[test]
+fn designs_are_found_by_content() {
+    // LG-CORE-2.1
+    let mut upload = files(&[
+        ("amp.brd", EAGLE_BOARD.as_bytes()),
+        ("notes.txt", b"!PADS are good for the knees"),
+        ("main.c", b"int main(void) { return 0; }"),
+        ("spectra.dsn", b"(pcb amp.dsn (parser))"),
+        ("old.sch", b"EESchema Schematic File Version 4"),
+        ("old.kicad_pcb", b"(kicad_pcb)"),
+        ("lib/PARTS.OLB", include_bytes!("samples/capture/0000.OLB")),
+        ("blinker.txt", PADS_SHEET),
+    ]);
+    let paths: Vec<String> = upload.keys().cloned().collect();
+    let designs = find_designs(&paths, &mut upload);
+    let designs: Vec<_> = designs
+        .iter()
+        .map(|d| (d.path.as_str(), d.name.as_str(), d.kind, d.format))
+        .collect();
+    let expected = [
+        ("amp.brd", "amp.brd", Document, SourceFormat::Eagle),
+        ("blinker.txt", "blinker.txt", Document, SourceFormat::Pads),
+        ("lib/PARTS.OLB", "PARTS.OLB", Library, SourceFormat::OrCad),
+    ];
+    assert_eq!(designs, expected);
+}
+
+#[test]
+fn names_and_places_join_a_board_with_its_schematic() {
+    // LG-CORE-2.2
+    use FileKind::{AllegroDrawing, CaptureDesign};
+    let one_name = [
+        ("a/Amp.brd", AllegroDrawing),
+        ("a/amp.DSN", CaptureDesign),
+        ("a/psu.brd", AllegroDrawing),
+        ("a/psu.dsn", CaptureDesign),
+    ];
+    assert_eq!(
+        found(&one_name),
+        [
+            pair("a/Amp.brd", "a/amp.DSN"),
+            pair("a/psu.brd", "a/psu.dsn")
+        ]
+    );
+    let folder_inside = [
+        ("hw/allegro/amp.brd", AllegroDrawing),
+        ("hw/amp.dsn", CaptureDesign),
+        ("hw/psu.dsn", CaptureDesign),
+    ];
+    let expected = [
+        pair("hw/allegro/amp.brd", "hw/amp.dsn"),
+        alone(Document, "hw/psu.dsn"),
+    ];
+    assert_eq!(found(&folder_inside), expected);
+    let only_ones = [
+        ("src/amp_layout.brd", AllegroDrawing),
+        ("src/amp_schematic.dsn", CaptureDesign),
+        ("src/parts.olb", CaptureDesign),
+        ("src/r0402.dra", AllegroDrawing),
+    ];
+    let expected = [
+        pair("src/amp_layout.brd", "src/amp_schematic.dsn"),
+        alone(Library, "src/parts.olb"),
+        alone(Library, "src/r0402.dra"),
+    ];
+    assert_eq!(found(&only_ones), expected);
+}
+
+#[test]
+fn files_that_may_not_belong_together_stay_alone() {
+    // LG-CORE-2.2
+    use FileKind::{AllegroDrawing, CaptureDesign};
+    for list in [
+        // Two schematics could be the one of the board.
+        [
+            ("a/x.brd", AllegroDrawing),
+            ("a/y.dsn", CaptureDesign),
+            ("a/z.dsn", CaptureDesign),
+        ],
+        // Folders beside each other.
+        [
+            ("a/main.brd", AllegroDrawing),
+            ("b/main.dsn", CaptureDesign),
+            ("c/z.dsn", CaptureDesign),
+        ],
+        // A name that is there twice.
+        [
+            ("a/b/main.dsn", CaptureDesign),
+            ("a/c/main.dsn", CaptureDesign),
+            ("a/main.brd", AllegroDrawing),
+        ],
+        // The start of a name is no folder.
+        [
+            ("a/main.brd", AllegroDrawing),
+            ("ab/main.dsn", CaptureDesign),
+            ("ab/z.dsn", CaptureDesign),
+        ],
+    ] {
+        let expected = list.map(|(path, _)| alone(Document, path));
+        assert_eq!(found(&list), expected);
+    }
+}
+
+#[test]
+fn eagle_files_go_with_eagle_files_only() {
+    // LG-CORE-2.3
+    let pads = [
+        ("a/x.pcb", FileKind::PadsLayout),
+        ("a/x.dsn", FileKind::CaptureDesign),
+    ];
+    assert_eq!(found(&pads), [pair("a/x.pcb", "a/x.dsn")]);
+    let mixed = [
+        ("a/x.brd", FileKind::EagleBoard),
+        ("a/x.dsn", FileKind::CaptureDesign),
+    ];
+    assert_eq!(
+        found(&mixed),
+        [alone(Document, "a/x.brd"), alone(Document, "a/x.dsn")]
+    );
+}
+
+#[test]
+fn a_pair_opens_as_one_design() {
+    // LG-CORE-2.4
+    let mut upload = files(&[("a/x.asc", PADS_BOARD), ("a/x.DSN", CAPTURE)]);
+    let paths: Vec<String> = upload.keys().cloned().collect();
+    let designs = find_designs(&paths, &mut upload);
+    assert_eq!(designs.len(), 1);
+    let loaded = open_design(&designs[0], &mut upload, &DesignOptions::default()).unwrap();
+    let design = loaded.design;
+    assert!(design.board.is_some() && design.schematic.is_some());
+    assert_eq!(design.source.format, SourceFormat::Pads);
+    assert_eq!(design.source.board_file.as_deref(), Some("a/x.asc"));
+    assert_eq!(loaded.read, ["a/x.DSN", "a/x.asc"]);
+}
+
+#[test]
+fn one_file_of_a_pair_is_better_than_none() {
+    // LG-CORE-2.4
+    let mut upload = files(&[
+        ("x.brd", EAGLE_BOARD.as_bytes()),
+        ("x.sch", EAGLE_SHEET.as_bytes()),
+    ]);
+    let paths: Vec<String> = upload.keys().cloned().collect();
+    let designs = find_designs(&paths, &mut upload);
+    upload.insert("x.brd".to_owned(), b"<eagle".to_vec());
+    let loaded = open_design(&designs[0], &mut upload, &DesignOptions::default()).unwrap();
+    assert!(loaded.design.board.is_none() && loaded.design.schematic.is_some());
+    let notes = &loaded.design.diagnostics;
+    let note = notes
+        .iter()
+        .find(|n| n.code == "legacy.design.file")
+        .unwrap();
+    assert_eq!(
+        (note.severity, note.file.as_deref()),
+        (Severity::Error, Some("x.brd"))
+    );
+    upload.clear();
+    let error = open_design(&designs[0], &mut upload, &DesignOptions::default()).unwrap_err();
+    assert!(matches!(error, Error::Unreadable(why) if why.contains("x.brd")));
+}
+
+#[test]
+fn a_board_can_be_left_out() {
+    // LG-CORE-2.5
+    let mut upload = files(&[
+        ("x.brd", EAGLE_BOARD.as_bytes()),
+        ("x.sch", EAGLE_SHEET.as_bytes()),
+    ]);
+    let paths: Vec<String> = upload.keys().cloned().collect();
+    let designs = find_designs(&paths, &mut upload);
+    let mut options = DesignOptions::default();
+    options.board = false;
+    let loaded = open_design(&designs[0], &mut upload, &options).unwrap();
+    assert_eq!(loaded.read, ["x.sch"]);
+    assert!(loaded.design.board.is_none() && loaded.design.schematic.is_some());
+}

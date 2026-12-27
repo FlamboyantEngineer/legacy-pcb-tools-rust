@@ -42,7 +42,7 @@ pub(crate) fn read(file_name: &str, bytes: &[u8]) -> Result<Design, Error> {
     let drawing = root
         .child("drawing")
         .ok_or_else(|| Error::damaged("the EAGLE file has no drawing"))?;
-    let mut design = Design::new(SourceFormat::Other, file_name);
+    let mut design = Design::new(SourceFormat::Eagle, file_name);
     design.source.generator = Some("EAGLE".to_owned());
     design.source.version = root.attr("version").map(str::to_owned);
     let mut notes = Notes::default();

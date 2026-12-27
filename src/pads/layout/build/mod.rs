@@ -81,7 +81,7 @@ pub(super) fn board(file_name: &str, mut layout: Layout) -> Design {
 }
 
 fn finish(file_name: &str, layout: &Layout, builder: Builder) -> Design {
-    let mut design = Design::new(SourceFormat::Other, file_name);
+    let mut design = Design::new(SourceFormat::Pads, file_name);
     design.source.version = Some(layout.version.clone());
     design.source.generator = Some(layout.program.clone());
     design.diagnostics = builder.notes.finish();

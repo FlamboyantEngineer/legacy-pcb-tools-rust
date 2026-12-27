@@ -81,7 +81,7 @@ pub(super) fn schematic(source: &Source, notes: &mut Notes) -> Option<Schematic>
         sheets,
         net_rules: Some(NetRules {
             ports_ignore_case: true,
-            ..NetRules::of(SourceFormat::Other)
+            ..NetRules::of(SourceFormat::OrCad)
         }),
         ..Schematic::default()
     };
