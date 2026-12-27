@@ -56,9 +56,9 @@ pub(crate) fn read(file_name: &str, bytes: &[u8]) -> Result<Design, Error> {
         design.source.board_file = Some(file_name.to_owned());
     }
     if let Some(schematic) = drawing.child("schematic") {
-        design.schematic = Some(schematic::schematic(
-            file_name, drawing, schematic, &mut notes,
-        ));
+        let (sheets, variants) = schematic::schematic(file_name, drawing, schematic, &mut notes);
+        design.schematic = Some(sheets);
+        design.variants = variants;
     }
     if let Some(library) = drawing.child("library") {
         design.footprints = board::footprints(drawing, library, &mut notes);
