@@ -173,6 +173,11 @@ pub(super) struct Body {
     pub lost_images: usize,
 }
 
+/// What a pin is called on the board. Netlists of the program call a pin with an empty number by its name.
+fn number_or_name<'a>(number: &'a str, name: &'a str) -> &'a str {
+    if number.is_empty() { name } else { number }
+}
+
 /// Draws a symbol. `device` has the numbers of its pins.
 pub(super) fn body(
     context: Context<'_>,
@@ -199,7 +204,7 @@ pub(super) fn body(
         let number = match device.map(|d| d.numbers.get(from.slot)) {
             // The unit does not have this pin of the shared symbol.
             Some(Some(None)) => continue,
-            Some(Some(Some(number))) => Some(number.clone()),
+            Some(Some(Some(number))) => Some(number_or_name(number, &from.name).to_owned()),
             Some(None) | None => None,
         };
         pins.push(pin(context, placement, source, from, number));
@@ -250,15 +255,17 @@ pub(super) fn symbol_of<'a>(cache: &'a Cache, part: &Part) -> Option<(&'a Symbol
     })
 }
 
-/// The package of a part, and which of its devices the part is.
+/// The package of a part. Several libraries can have one of its name, with other pin numbers: that of the part's own
+/// library comes first.
 fn package_of<'a>(cache: &'a Cache, part: &Part) -> Option<&'a Package> {
     let pins = part.pins.len();
     let packages = cache.packages(&part.package).iter();
     packages.min_by_key(|package| {
         let device = package.devices.get(part.unit);
-        device.map_or(usize::MAX, |d| {
+        let unlike = device.map_or(usize::MAX, |d| {
             d.numbers.iter().flatten().count().abs_diff(pins)
-        })
+        });
+        (unlike, !package.library.eq_ignore_ascii_case(&part.library))
     })
 }
 
@@ -401,4 +408,46 @@ pub(super) fn with_kept(mut fields: Vec<Field>, symbol: &SchSymbol) -> Vec<Field
         });
     }
     fields
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::page::PlacedPin;
+    use super::super::symbols::{Cache, Device, Package};
+    use super::{Part, number_or_name, package_of};
+
+    #[test]
+    fn a_pin_with_an_empty_number_has_its_name() {
+        // LG-CAPTURE-2.2
+        assert_eq!(number_or_name("", "7"), "7");
+        assert_eq!(number_or_name("A1", "VCC"), "A1");
+    }
+
+    #[test]
+    fn a_part_has_the_package_of_its_own_library() {
+        // LG-CAPTURE-2.4
+        let mut cache = Cache::default();
+        for (library, numbers) in [("OLD.OLB", ["2", "1"]), ("NEW.OLB", ["1", "2"])] {
+            cache.add_package(Package {
+                name: "INDUCTOR".to_owned(),
+                library: library.to_owned(),
+                devices: vec![Device {
+                    numbers: numbers.map(|n| Some(n.to_owned())).to_vec(),
+                    ..Device::default()
+                }],
+                ..Package::default()
+            });
+        }
+        let first_number = |library: &str| {
+            let part = Part {
+                package: "INDUCTOR".to_owned(),
+                library: library.to_owned(),
+                pins: vec![PlacedPin::default(), PlacedPin::default()],
+                ..Part::default()
+            };
+            package_of(&cache, &part).unwrap().devices[0].numbers[0].clone()
+        };
+        assert_eq!(first_number("new.olb").as_deref(), Some("1"));
+        assert_eq!(first_number("OLD.OLB").as_deref(), Some("2"));
+    }
 }

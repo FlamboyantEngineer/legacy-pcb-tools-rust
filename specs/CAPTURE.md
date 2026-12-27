@@ -78,7 +78,10 @@ PDF files of their projects.
 
 - **LG-CAPTURE-2.1** Each part is a symbol with its pins, its first drawing, its footprint and its properties. Supplies,
   ports, connectors and title blocks of the library follow.
-- **LG-CAPTURE-2.2** Each device of a package is a unit with its own pin numbers.
+- **LG-CAPTURE-2.2** Each device of a package is a unit with its own pin numbers. A pin whose number is empty is called
+  by its name, as in the netlists of the program.
+- **LG-CAPTURE-2.4** A design can hold packages of one name from several libraries, with other pin numbers. A part has
+  that of its own library.
 - **LG-CAPTURE-2.3** A pin without a length points inwards from the nearest side, the left and right ones first.
 
 ### 3 Drawings

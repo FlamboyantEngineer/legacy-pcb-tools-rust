@@ -92,7 +92,9 @@ some items.
 ### 6. Artwork
 
 - **LG-ALLEGRO-6.1** The board edge is on OUTLINE or DESIGN_OUTLINE of the board geometry, or on the drawing format, and
-  the cutouts on CUTOUT. Without a closed edge the board opens with the note `no-outline`.
+  the cutouts on CUTOUT. Gaps of up to 0.1 mm are closed where the
+  edge does not close otherwise, as where a part draws a piece of it. Without a closed edge the board opens with the
+  note `no-outline`.
 - **LG-ALLEGRO-6.2** A text has its place, angle, alignment and mirroring, and the size of its text block.
 - **LG-ALLEGRO-6.3** Route, via and package keep-out areas are keep-out zones for what their class names.
 

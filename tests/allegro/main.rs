@@ -372,6 +372,12 @@ fn the_board_has_its_edge_and_its_cutouts() {
     drawing.copper(&[("TOP", 0), ("BOTTOM", 0)]);
     drawing.figure(OUTLINE, 0, &[[0, 0], [2000, 0]], 0);
     assert_eq!(codes(&open(&drawing)), ["allegro.pcb.no-outline"]);
+
+    // A gap of 0.05 mm.
+    let rest = [[2002, 0], [2000, 1000], [0, 1000], [0, 0]];
+    drawing.figure(OUTLINE, 0, &rest, 0);
+    let found = board(&drawing);
+    assert_eq!(found.outlines[0].bbox().max.y, mil(0, 1000).y);
 }
 
 #[test]

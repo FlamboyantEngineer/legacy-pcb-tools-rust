@@ -23,6 +23,9 @@ const PLACE_GRIDS: [LayerCode; 2] = [
 
 const PIN_NUMBERS: LayerCode = LayerCode::new(PACKAGE_GEOMETRY, 0xF9);
 
+/// The widest gap in a board edge that is closed when it does not close otherwise: 0.1 mm.
+const EDGE_GAP: Coord = 100_000;
+
 /// The kinds of blocks that artwork is made of.
 const FIGURES: [u8; 4] = [kind::FIGURE, kind::SHAPE, kind::RECT, kind::FRAME];
 
@@ -264,7 +267,18 @@ impl Reader<'_> {
         for in_definitions in [false, true] {
             for codes in &layers {
                 let edges = self.edges(codes, in_definitions);
-                let found = assemble(&edges, DEFAULT_TOLERANCE);
+                // Parts at the edge can draw a piece of it, which meets the rest by eye only.
+                let tried = [DEFAULT_TOLERANCE, EDGE_GAP].map(|gap| assemble(&edges, gap));
+                let area = |found: &Outlines| {
+                    let areas = found.outlines.iter().map(|o| o.signed_area().abs());
+                    areas.sum::<f64>()
+                };
+                let [close, wide] = tried;
+                let found = if area(&wide) > 2.0 * area(&close) {
+                    wide
+                } else {
+                    close
+                };
                 if !found.outlines.is_empty() {
                     self.set_outline(found);
                     return;

@@ -71,6 +71,8 @@ pub(super) struct Symbol {
 #[derive(Debug, Clone, Default)]
 pub(super) struct Package {
     pub name: String,
+    /// The library that it was taken from, where a design says it.
+    pub library: String,
     pub prefix: String,
     pub footprint: String,
     pub properties: Properties,
@@ -303,6 +305,7 @@ fn package(r: &mut Reader<'_>, frame: &Frame) -> Option<Package> {
     })?;
     Some(Package {
         name,
+        library: String::new(),
         prefix,
         footprint,
         properties: frame.properties.clone(),
@@ -349,7 +352,7 @@ pub(super) fn read_cache(r: &mut Reader<'_>, cache: &mut Cache) -> bool {
 }
 
 fn cached(r: &mut Reader<'_>, cache: &mut Cache) -> Option<()> {
-    r.text()?;
+    let library = r.text()?;
     // When it was made and changed, its type again and a zero.
     r.skip(4 + 4 + 2)?;
     match *r.peek(1)?.first()? {
@@ -357,7 +360,8 @@ fn cached(r: &mut Reader<'_>, cache: &mut Cache) -> Option<()> {
             r.record(cell)?;
         }
         PACKAGE => {
-            if let Some(package) = r.record(package)?.read() {
+            if let Some(mut package) = r.record(package)?.read() {
+                package.library = library;
                 cache.add_package(package);
             }
         }
