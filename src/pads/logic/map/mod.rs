@@ -239,7 +239,7 @@ pub(super) fn design(file_name: &str, mut source: data::Schematic, notes: &mut N
         default_font: source.settings.default_font.take(),
     };
     let mut schematic = Schematic {
-        net_rules: Some(NetRules::of(SourceFormat::Other)),
+        net_rules: Some(NetRules::of(SourceFormat::Pads)),
         ..Schematic::default()
     };
     let paper = paper(&source.settings.paper);
@@ -293,7 +293,7 @@ pub(super) fn design(file_name: &str, mut source: data::Schematic, notes: &mut N
     }
     Design {
         source: SourceInfo {
-            format: SourceFormat::Other,
+            format: SourceFormat::Pads,
             file_name: file_name.to_owned(),
             version: Some(source.version).filter(|v| !v.is_empty()),
             generator: Some(source.generator).filter(|g| !g.is_empty()),
@@ -580,7 +580,7 @@ pub(super) fn library(
     }
     Design {
         source: SourceInfo {
-            format: SourceFormat::Other,
+            format: SourceFormat::Pads,
             file_name: file_name.to_owned(),
             version: Some(version).filter(|v| !v.is_empty()),
             generator: Some("PADS".to_owned()),

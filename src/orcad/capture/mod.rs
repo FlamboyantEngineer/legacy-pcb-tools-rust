@@ -38,7 +38,7 @@ pub(crate) fn is_design(bytes: &[u8]) -> bool {
 pub(crate) fn read(file_name: &str, bytes: &[u8]) -> Result<Design, Error> {
     let mut notes = Notes::default();
     let source = file::read(bytes, &mut notes)?;
-    let mut design = Design::new(SourceFormat::Other, file_name);
+    let mut design = Design::new(SourceFormat::OrCad, file_name);
     design.source.generator = Some("OrCAD Capture".to_owned());
     let (major, minor) = source.library.version;
     design.source.version = Some(format!("{major}.{minor}"));

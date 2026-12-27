@@ -17,6 +17,8 @@ pub enum Error {
     UnknownFormat,
     /// The format is known, but not this version of it. Holds what the file says about its version.
     UnsupportedVersion(String),
+    /// A file of a design is not there or could not be read. Holds its path and why.
+    Unreadable(String),
     /// The file ends too early or contradicts itself. Holds what was being read.
     Damaged(String),
 }
@@ -36,6 +38,7 @@ impl fmt::Display for Error {
             Self::UnsupportedVersion(version) => {
                 write!(f, "This version of the format is not supported: {version}.")
             }
+            Self::Unreadable(why) => write!(f, "The file cannot be read: {why}."),
             Self::Damaged(what) => write!(f, "The file is damaged: {what}."),
         }
     }

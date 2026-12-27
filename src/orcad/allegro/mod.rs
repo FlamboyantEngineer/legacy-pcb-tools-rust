@@ -43,7 +43,7 @@ pub(crate) fn read(file_name: &str, bytes: &[u8]) -> Result<Design, Error> {
         reader.read_board();
     }
     let (board, notes) = reader.finish();
-    let mut design = Design::new(SourceFormat::Other, file_name);
+    let mut design = Design::new(SourceFormat::OrCad, file_name);
     design.source.generator = Some("Allegro PCB Editor".to_owned());
     design.source.version = Some(format!("{}.{}", release / 10, release % 10));
     design.diagnostics = notes.finish();

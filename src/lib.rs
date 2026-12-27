@@ -8,6 +8,7 @@
 //! | PADS | `.pcb`, `.asc` | `.sch`, `.txt` | `.d`, `.c`, `.p` |
 //!
 //! [`read_any`] tells the formats apart by their content. [`identify`] only says what a file is.
+//! [`find_designs`] finds the designs in a folder, each board with its schematic, and [`open_design`] opens them.
 //!
 //! ```
 //! use legacy_pcb_tools::{FileKind, identify};
@@ -35,6 +36,7 @@
 #![forbid(unsafe_code)]
 
 mod compound;
+mod designs;
 mod eagle;
 mod error;
 mod notes;
@@ -44,6 +46,10 @@ mod text;
 
 use ecad_model::Design;
 
+pub use designs::{
+    DESIGN_START, DesignOptions, find_designs, find_designs_with, has_design_name, may_be_design,
+    open_design,
+};
 pub use error::Error;
 
 /// What a file is.

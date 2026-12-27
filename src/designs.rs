@@ -1,0 +1,371 @@
+//! Which designs there are among many files, and opening one of them.
+
+use std::collections::{BTreeSet, HashMap};
+
+use ecad_model::files::{FoundDesign, FoundKind, Loaded, SourceFiles, Tracked};
+use ecad_model::{Design, Diagnostic, SourceFormat};
+
+use crate::{Error, FileKind, identify, read_any};
+
+/// How many bytes of a file [`may_be_design`] looks at.
+pub const DESIGN_START: usize = 4096;
+
+/// What a file is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Role {
+    Board,
+    Schematic,
+    Library,
+}
+
+/// A file of one of the formats.
+#[derive(Debug, Clone)]
+struct File<'a> {
+    path: &'a str,
+    folder: &'a str,
+    /// The name without the ending, in small letters.
+    stem: String,
+    kind: FileKind,
+    role: Role,
+}
+
+impl FileKind {
+    /// The program whose file it is.
+    pub fn format(self) -> SourceFormat {
+        match self {
+            Self::AllegroDrawing | Self::CaptureDesign => SourceFormat::OrCad,
+            Self::EagleBoard | Self::EagleSchematic | Self::EagleLibrary => SourceFormat::Eagle,
+            Self::PadsLayout | Self::PadsLogic => SourceFormat::Pads,
+        }
+    }
+
+    /// A board, a schematic or a library. Libraries of three programs differ from their designs in the name only.
+    fn role(self, path: &str) -> Role {
+        if matches!(extension(path).as_str(), "dra" | "olb" | "d" | "c" | "p") {
+            return Role::Library;
+        }
+        match self {
+            Self::AllegroDrawing | Self::EagleBoard | Self::PadsLayout => Role::Board,
+            Self::CaptureDesign | Self::EagleSchematic | Self::PadsLogic => Role::Schematic,
+            Self::EagleLibrary => Role::Library,
+        }
+    }
+}
+
+fn extension(path: &str) -> String {
+    let name = file_name(path);
+    let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending);
+    ending.to_ascii_lowercase()
+}
+
+fn file_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+fn folder(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(folder, _)| folder)
+}
+
+fn stem(path: &str) -> String {
+    let name = file_name(path);
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    stem.to_lowercase()
+}
+
+/// Whether the name of a file is one that the programs give to their designs and libraries.
+///
+/// Many of these endings belong to other programs too, such as `.txt` and `.c`. [`may_be_design`] tells more.
+///
+/// ```
+/// use legacy_pcb_tools::has_design_name;
+///
+/// assert!(has_design_name("board/Amp.BRD"));
+/// assert!(!has_design_name("Amp.kicad_pcb"));
+/// ```
+pub fn has_design_name(path: &str) -> bool {
+    let endings = [
+        "brd", "dra", "dsn", "olb", "sch", "lbr", "pcb", "asc", "txt", "d", "c", "p",
+    ];
+    endings.contains(&extension(path).as_str())
+}
+
+/// Whether a file can be a design or a library, by its name and its first [`DESIGN_START`] bytes, or all when it has fewer.
+/// It spares a program from reading all of every text file in a folder. [`identify`] decides, with the whole file.
+///
+/// ```
+/// use legacy_pcb_tools::may_be_design;
+///
+/// assert!(may_be_design("amp.asc", b"!PADS-POWERPCB-V9.5-MILS! DESIGN DATABASE ASCII FILE 1.0"));
+/// assert!(!may_be_design("main.c", b"#include <stdio.h>"));
+/// ```
+pub fn may_be_design(path: &str, start: &[u8]) -> bool {
+    /// The first bytes of a compound file, which a Capture design is.
+    const COMPOUND: &[u8] = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1";
+    if !has_design_name(path) {
+        return false;
+    }
+    let text = start.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(start);
+    let text = text.trim_ascii_start();
+    let is_pads_text = text.starts_with(b"!PADS-") || text.starts_with(b"*PADS-");
+    match extension(path).as_str() {
+        // Only the text files of PADS have these names.
+        "asc" | "txt" | "d" | "c" | "p" => is_pads_text,
+        _ => is_pads_text || start.starts_with(COMPOUND) || !text.starts_with(b"("),
+    }
+}
+
+/// Finds the designs and libraries of OrCAD, EAGLE and PADS in a folder, an archive or an upload. `paths` are all its
+/// files, with `/` between folders; what is of another program is passed over, so other readers can look through the
+/// same list. [`open_design`] opens what was found.
+///
+/// None of these programs keeps a file that says which board and which schematic belong together, so their names and
+/// places tell:
+///
+/// - A board and a schematic in one folder with one name, but for the ending.
+/// - The same, with the folder of one inside the folder of the other, when no third file has the name.
+/// - The only board and the only schematic in a folder.
+///
+/// Such a pair is a [`FoundKind::WithoutProject`] that goes by the path of its board. Every other board or schematic is a
+/// [`FoundKind::Document`], and a library stands for itself. Pairs come first, then the rest, each in the order of their
+/// paths.
+///
+/// `files` is asked for every file whose name [`has_design_name`] knows. [`find_designs_with`] leaves the reading to the
+/// program.
+///
+/// ```
+/// use std::collections::BTreeMap;
+/// use ecad_model::files::FoundKind;
+/// use legacy_pcb_tools::find_designs;
+///
+/// let board = "<eagle version=\"9.6\"><drawing><board/></drawing></eagle>";
+/// let schematic = "<eagle version=\"9.6\"><drawing><schematic/></drawing></eagle>";
+/// let mut upload = BTreeMap::from([("amp/amp.brd", board), ("amp/amp.sch", schematic)].map(|(path, text)| {
+///     (path.to_owned(), text.as_bytes().to_vec())
+/// }));
+/// let paths: Vec<String> = upload.keys().cloned().collect();
+/// let found = find_designs(&paths, &mut upload);
+/// assert_eq!((found.len(), found[0].kind), (1, FoundKind::WithoutProject));
+/// assert_eq!(found[0].files, ["amp/amp.brd", "amp/amp.sch"]);
+/// ```
+pub fn find_designs<P: AsRef<str>>(paths: &[P], files: &mut dyn SourceFiles) -> Vec<FoundDesign> {
+    find_designs_with(paths, |path| {
+        let bytes = files.read(path).ok().flatten()?;
+        let start = bytes.get(..DESIGN_START).unwrap_or(&bytes);
+        may_be_design(path, start)
+            .then(|| identify(path, &bytes))
+            .flatten()
+    })
+}
+
+/// [`find_designs`] for a program that knows what each file is, for example because it keeps what [`identify`] said.
+/// `kind_of` is asked for the files whose name [`has_design_name`] knows.
+pub fn find_designs_with<P: AsRef<str>>(
+    paths: &[P],
+    mut kind_of: impl FnMut(&str) -> Option<FileKind>,
+) -> Vec<FoundDesign> {
+    let paths: BTreeSet<&str> = paths.iter().map(AsRef::as_ref).collect();
+    let files = paths.into_iter().filter(|path| has_design_name(path));
+    let files = files.filter_map(|path| {
+        let kind = kind_of(path)?;
+        let role = kind.role(path);
+        Some(File {
+            path,
+            folder: folder(path),
+            stem: stem(path),
+            kind,
+            role,
+        })
+    });
+    let files: Vec<File<'_>> = files.collect();
+    let pairs = pairs(&files);
+    let paired: BTreeSet<&str> = pairs
+        .iter()
+        .flat_map(|(board, schematic)| [board.path, schematic.path])
+        .collect();
+    let of_pair = |(board, schematic): &(&File<'_>, &File<'_>)| {
+        let name = file_name(board.path);
+        FoundDesign {
+            format: board.kind.format(),
+            kind: FoundKind::WithoutProject,
+            path: board.path.to_owned(),
+            name: name
+                .rsplit_once('.')
+                .map_or(name, |(stem, _)| stem)
+                .to_owned(),
+            files: vec![board.path.to_owned(), schematic.path.to_owned()],
+        }
+    };
+    let alone = files.iter().filter(|file| !paired.contains(file.path));
+    let alone = alone.map(|file| FoundDesign {
+        format: file.kind.format(),
+        kind: match file.role {
+            Role::Library => FoundKind::Library,
+            Role::Board | Role::Schematic => FoundKind::Document,
+        },
+        path: file.path.to_owned(),
+        name: file_name(file.path).to_owned(),
+        files: vec![file.path.to_owned()],
+    });
+    pairs.iter().map(of_pair).chain(alone).collect()
+}
+
+/// Whether the programs that made them work together. Boards of PADS often have a schematic of Capture.
+fn go_together(board: &File<'_>, schematic: &File<'_>) -> bool {
+    let is_eagle = |file: &File<'_>| file.kind.format() == SourceFormat::Eagle;
+    is_eagle(board) == is_eagle(schematic)
+}
+
+/// How many boards and how many schematics there are for each folder or each name.
+#[derive(Default)]
+struct Counts<'f>(HashMap<&'f str, [usize; 2]>);
+
+impl<'f> Counts<'f> {
+    fn of(files: &'f [File<'_>], key: impl Fn(&'f File<'_>) -> &'f str) -> Self {
+        let mut counts = Self::default();
+        for file in files {
+            let [boards, schematics] = counts.0.entry(key(file)).or_default();
+            match file.role {
+                Role::Board => *boards += 1,
+                Role::Schematic => *schematics += 1,
+                Role::Library => {}
+            }
+        }
+        counts
+    }
+
+    fn is_one_of_each(&self, key: &str) -> bool {
+        self.0.get(key) == Some(&[1, 1])
+    }
+}
+
+/// The boards with their schematics, in the order of the boards.
+fn pairs<'f, 'a>(files: &'f [File<'a>]) -> Vec<(&'f File<'a>, &'f File<'a>)> {
+    let is_inside = |inner: &str, outer: &str| {
+        let rest = inner.strip_prefix(outer);
+        outer.is_empty() || rest.is_some_and(|rest| rest.starts_with('/'))
+    };
+    let names = Counts::of(files, |file| &file.stem);
+    let folders = Counts::of(files, |file| file.folder);
+    let of_role = |role: Role| files.iter().filter(move |file| file.role == role);
+    let mut boards: Vec<_> = of_role(Role::Board).collect();
+    let mut schematics: Vec<_> = of_role(Role::Schematic).collect();
+    let mut found = Vec::new();
+    let mut join = |fits: &dyn Fn(&File<'_>, &File<'_>) -> bool| {
+        boards.retain(|board| {
+            let fits =
+                |schematic: &&File<'_>| go_together(board, schematic) && fits(board, schematic);
+            let Some(at) = schematics.iter().position(fits) else {
+                return true;
+            };
+            found.push((*board, schematics.remove(at)));
+            false
+        });
+    };
+    join(&|board, schematic| board.folder == schematic.folder && board.stem == schematic.stem);
+    join(&|board, schematic| {
+        board.stem == schematic.stem
+            && names.is_one_of_each(&board.stem)
+            && (is_inside(board.folder, schematic.folder)
+                || is_inside(schematic.folder, board.folder))
+    });
+    join(&|board, schematic| {
+        board.folder == schematic.folder && folders.is_one_of_each(board.folder)
+    });
+    found.sort_by_key(|(board, _)| board.path);
+    found
+}
+
+/// What [`open_design`] reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DesignOptions {
+    /// Whether to read the board of a pair, often the largest file by far. A board alone is always read.
+    pub board: bool,
+}
+
+impl Default for DesignOptions {
+    fn default() -> Self {
+        Self { board: true }
+    }
+}
+
+/// Opens a design or a library that [`find_designs`] found.
+///
+/// The board and the schematic of a pair come as one design. The source is that of the board, and
+/// [`board_file`](ecad_model::SourceInfo::board_file) names it. A note names the file it is about.
+///
+/// ```
+/// use ecad_model::files::Folder;
+/// use legacy_pcb_tools::{DesignOptions, find_designs, open_design};
+///
+/// let mut folder = Folder::new("tests/samples/pads-logic");
+/// for found in find_designs(&folder.paths()?, &mut folder) {
+///     let loaded = open_design(&found, &mut folder, &DesignOptions::default())?;
+///     assert_eq!(loaded.design.schematic.map(|s| s.sheets.len()), Some(2));
+/// }
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+///
+/// # Errors
+///
+/// When no file of the design can be opened. If one of a pair fails, the other one opens, with a note of the severity
+/// error for the one that is missing.
+pub fn open_design(
+    found: &FoundDesign,
+    files: &mut dyn SourceFiles,
+    options: &DesignOptions,
+) -> Result<Loaded, Error> {
+    let mut files = Tracked::new(files);
+    let mut design: Option<Design> = None;
+    let mut failed = Vec::new();
+    for (i, path) in found.files.iter().enumerate() {
+        if i == 0 && found.files.len() > 1 && !options.board {
+            continue;
+        }
+        match read_file(path, &mut files) {
+            Ok(part) => match &mut design {
+                Some(design) => join(design, part),
+                None => design = Some(part),
+            },
+            Err(error) => failed.push((path, error)),
+        }
+    }
+    let Some(mut design) = design else {
+        let first = failed.into_iter().next().map(|(_, error)| error);
+        return Err(first.unwrap_or(Error::UnknownFormat));
+    };
+    for (path, error) in failed {
+        let mut note = Diagnostic::error("legacy.design.file", error.to_string());
+        note.file = Some(path.clone());
+        design.diagnostics.push(note);
+    }
+    Ok(files.loaded(design))
+}
+
+fn read_file(path: &str, files: &mut dyn SourceFiles) -> Result<Design, Error> {
+    let unreadable = |why: String| Error::Unreadable(format!("{path}: {why}"));
+    let bytes = files.read(path).map_err(|e| unreadable(e.to_string()))?;
+    let bytes = bytes.ok_or_else(|| unreadable("there is no such file".to_owned()))?;
+    let mut design = read_any(file_name(path), &bytes)?;
+    if design.board.is_some() {
+        design.source.board_file = Some(path.to_owned());
+    }
+    for note in &mut design.diagnostics {
+        note.file = Some(path.to_owned());
+    }
+    Ok(design)
+}
+
+/// Adds the schematic of a pair to its board.
+fn join(design: &mut Design, other: Design) {
+    design.board = design.board.take().or(other.board);
+    design.schematic = design.schematic.take().or(other.schematic);
+    design.footprints.extend(other.footprints);
+    design.symbols.extend(other.symbols);
+    for variant in other.variants {
+        if design.variant(&variant.name).is_none() {
+            design.variants.push(variant);
+        }
+    }
+    design.diagnostics.extend(other.diagnostics);
+}
