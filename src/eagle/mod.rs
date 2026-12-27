@@ -12,14 +12,9 @@ use crate::{Error, FileKind};
 use tree::Node;
 
 /// What the file is, if it is one of EAGLE.
-pub(crate) fn identify(file_name: &str, bytes: &[u8]) -> Option<FileKind> {
+pub(crate) fn identify(bytes: &[u8]) -> Option<FileKind> {
     if binary::is_binary(bytes) {
-        let extension = file_name.rsplit('.').next().unwrap_or_default();
-        return Some(match extension.to_ascii_lowercase().as_str() {
-            "sch" => FileKind::EagleSchematic,
-            "lbr" => FileKind::EagleLibrary,
-            _ => FileKind::EagleBoard,
-        });
+        return Some(FileKind::EagleBoard);
     }
     let head = bytes.get(..bytes.len().min(4096)).unwrap_or_default();
     let is_eagle = head.windows(6).any(|w| w == b"<eagle");
