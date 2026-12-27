@@ -16,6 +16,50 @@ pub(super) struct Node {
 }
 
 impl Node {
+    /// An element without anything in it.
+    pub fn new(name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            ..Self::default()
+        }
+    }
+
+    /// Adds an attribute.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "callers pass numbers and texts that they just made"
+    )]
+    pub fn with(mut self, name: &str, value: impl ToString) -> Self {
+        self.attrs.push((name.to_owned(), value.to_string()));
+        self
+    }
+
+    /// Adds an attribute, if it has a value.
+    pub fn with_some(self, name: &str, value: Option<impl ToString>) -> Self {
+        match value {
+            Some(value) => self.with(name, value),
+            None => self,
+        }
+    }
+
+    /// Adds an element inside.
+    pub fn with_child(mut self, child: Self) -> Self {
+        self.children.push(child);
+        self
+    }
+
+    /// Adds elements inside.
+    pub fn with_children(mut self, children: impl IntoIterator<Item = Self>) -> Self {
+        self.children.extend(children);
+        self
+    }
+
+    /// Sets the text inside.
+    pub fn with_text(mut self, text: impl Into<String>) -> Self {
+        self.text = text.into();
+        self
+    }
+
     /// The value of an attribute.
     pub fn attr(&self, name: &str) -> Option<&str> {
         let found = self.attrs.iter().find(|(n, _)| n == name)?;
@@ -48,10 +92,13 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Node, Error> {
     };
     let document = roxmltree::Document::parse_with_options(&source, options)
         .map_err(|e| Error::damaged(format!("the XML of the EAGLE file, {e}")))?;
-    Ok(node(document.root_element()))
+    Ok(node(document.root_element(), 0))
 }
 
-fn node(element: roxmltree::Node<'_, '_>) -> Node {
+/// Elements deeper than this are left out. A file of EAGLE has 11 levels.
+const DEEPEST: usize = 32;
+
+fn node(element: roxmltree::Node<'_, '_>, depth: usize) -> Node {
     let attrs = element.attributes();
     let text = element.children().filter(roxmltree::Node::is_text);
     Node {
@@ -62,8 +109,8 @@ fn node(element: roxmltree::Node<'_, '_>) -> Node {
         text: text.filter_map(|t| t.text()).collect(),
         children: element
             .children()
-            .filter(roxmltree::Node::is_element)
-            .map(node)
+            .filter(|c| c.is_element() && depth < DEEPEST)
+            .map(|c| node(c, depth + 1))
             .collect(),
     }
 }
