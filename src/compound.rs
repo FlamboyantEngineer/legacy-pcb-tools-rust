@@ -111,8 +111,10 @@ impl<'a> Compound<'a> {
         let fat: Vec<u32> = words(&gather(data, sector, sector, &fat_sectors)).collect();
         let read = |start: u32| gather(data, sector, sector, &chain(&fat, start));
         let directory: Vec<Entry> = read(u32_at(data, 48)?)
-            .chunks_exact(ENTRY_LEN)
-            .filter_map(entry)
+            .as_chunks::<ENTRY_LEN>()
+            .0
+            .iter()
+            .filter_map(|bytes| entry(bytes))
             .collect();
         let root = directory.first().filter(|e| e.kind == ROOT)?;
         let small_fat = words(&read(u32_at(data, 60)?)).collect();
