@@ -4,7 +4,8 @@
 //! bytes that depend on the kind. A block is kept as a slice of the file, and its fields are found by their word
 //! number, which shifts with the version. `specs/ALLEGRO.md` has the layout of each kind.
 
-use std::collections::HashMap;
+use std::cell::Cell;
+use std::collections::{BTreeSet, HashMap};
 
 use crate::Error;
 
@@ -15,6 +16,10 @@ pub(super) type Release = u16;
 const STRINGS_AT: usize = 0x1200;
 /// The number of classes in the layer map.
 const CLASSES: usize = 28;
+/// The longest name that is kept, in bytes. A damaged file could repeat a long one without end.
+const NAME_LIMIT: usize = 1024;
+/// The flags of a copper layer without the lands that nothing connects to. The known files have both or none.
+const CONNECTED_ONLY: u32 = 0x600;
 
 /// The kinds of blocks that the reader looks at.
 pub(super) mod kind {
@@ -34,6 +39,7 @@ pub(super) mod kind {
     pub const LINE_VERTICAL: u8 = 0x17;
     pub const NET: u8 = 0x1B;
     pub const PADSTACK: u8 = 0x1C;
+    pub const RULES: u8 = 0x1D;
     pub const BLOB: u8 = 0x21;
     pub const FRAME: u8 = 0x24;
     pub const GROUP: u8 = 0x26;
@@ -44,6 +50,7 @@ pub(super) mod kind {
     pub const FOOTPRINT: u8 = 0x2B;
     pub const TABLE: u8 = 0x2C;
     pub const FOOTPRINT_USE: u8 = 0x2D;
+    pub const PADSTACK_USE: u8 = 0x2F;
     pub const TEXT: u8 = 0x30;
     pub const STRING: u8 = 0x31;
     pub const PAD: u8 = 0x32;
@@ -52,6 +59,8 @@ pub(super) mod kind {
     pub const FILE_NAMES: u8 = 0x35;
     pub const DEFINITIONS: u8 = 0x36;
     pub const POINTERS: u8 = 0x37;
+    pub const FILM_LAYERS: u8 = 0x39;
+    pub const KEYS: u8 = 0x3C;
 }
 
 /// One block of the file.
@@ -96,10 +105,7 @@ impl<'a> Block<'a> {
 
     /// Class and subclass, for the kinds that have them in bytes 2 and 3.
     pub fn layer(&self) -> LayerCode {
-        LayerCode {
-            class: self.byte(2),
-            subclass: self.byte(3),
-        }
+        LayerCode::new(self.byte(2), self.byte(3))
     }
 
     pub fn len_words(&self) -> usize {
@@ -107,9 +113,8 @@ impl<'a> Block<'a> {
     }
 
     /// The key of the next block in the list.
-    pub fn next(&self, release: Release) -> u32 {
+    pub fn next(&self) -> u32 {
         self.word(match self.kind {
-            kind::PIN_NUMBER if release < 172 => 3,
             kind::PIN_NUMBER | kind::PIN | kind::PIN_NAME => 3,
             kind::FOOTPRINT => 8,
             kind::FILE_NAMES => 1,
@@ -117,7 +122,8 @@ impl<'a> Block<'a> {
         })
     }
 
-    fn key(&self) -> u32 {
+    /// The number that other blocks name this one by.
+    pub fn key(&self) -> u32 {
         self.word(match self.kind {
             kind::BLOB => 2,
             kind::FILE_NAMES => 30,
@@ -139,35 +145,38 @@ fn word_at(data: &[u8], at: usize) -> Option<u32> {
 }
 
 /// Class and subclass of an item: which layer it is on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(super) struct LayerCode {
     pub class: u8,
     pub subclass: u8,
 }
 
-/// The lists that the header starts, by their place in it.
+impl LayerCode {
+    pub const fn new(class: u8, subclass: u8) -> Self {
+        Self { class, subclass }
+    }
+}
+
+/// The lists of the header that hold the properties of the drawing, by their place in it.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum List {
-    Shapes = 3,
-    Figures = 4,
-    Nets = 5,
-    Areas = 7,
-    Footprints = 9,
     Fields = 10,
+    /// The same from release 18 on, which only leaves texts in the other list.
+    MoreFields = 23,
 }
 
 /// The blocks of a drawing.
 #[derive(Debug)]
 pub(super) struct Database<'a> {
     pub release: Release,
-    /// The program that wrote the file, as it names itself.
-    pub program: String,
     /// Nanometres per unit of the coordinates.
     pub scale: f64,
     /// 1 for a board, 2 for a package symbol.
     pub role: u32,
     /// Bytes at the end that could not be read as blocks.
     pub unread: usize,
+    /// How many more blocks the chains may give. Damaged pointers could lead through the same ones again and again.
+    steps: Cell<usize>,
     lists: Vec<u32>,
     layer_lists: Vec<u32>,
     strings: HashMap<u32, &'a [u8]>,
@@ -234,13 +243,11 @@ impl<'a> Database<'a> {
         // The head of each list follows its tail.
         let lists = (0..list_count).map(|i| at(lists_at + i * 8 + 4));
         let lists = lists.collect::<Result<Vec<_>, _>>()?;
-        let program_at = match release {
-            181.. => 0x144,
-            180 => 0x124,
-            _ => 0xF8,
+        let units_at = match release {
+            181.. => 0x1AC,
+            180 => 0x18C,
+            _ => 0x180,
         };
-        let program = until_zero(bytes.get(program_at..program_at + 60).ok_or_else(short)?);
-        let units_at = program_at + if modern { 104 } else { 136 };
         let divisor_at = units_at + if modern { 224 } else { 236 };
         let map_at = divisor_at + 4 + if release >= 181 { 408 } else { 440 };
         let unit = match at(units_at)? & 0xFF {
@@ -264,10 +271,10 @@ impl<'a> Database<'a> {
         };
         let mut file = Self {
             release,
-            program: String::from_utf8_lossy(program).trim().to_owned(),
             scale: unit / f64::from(divisor),
             role: at(8)?,
             unread: 0,
+            steps: Cell::new(0),
             lists,
             layer_lists,
             strings: HashMap::new(),
@@ -276,6 +283,7 @@ impl<'a> Database<'a> {
         };
         let start = file.read_strings(bytes, string_count)?;
         file.read_blocks(bytes, start, references_end as usize);
+        file.steps.set(file.blocks.len() * 40 + 100_000);
         Ok(file)
     }
 
@@ -294,8 +302,7 @@ impl<'a> Database<'a> {
     }
 
     fn read_blocks(&mut self, bytes: &'a [u8], mut at: usize, references_end: usize) {
-        while let Some(rest) = bytes.get(at..).filter(|rest| !rest.is_empty()) {
-            let kind = rest[0];
+        while let Some((rest, kind)) = bytes.get(at..).and_then(|r| Some((r, *r.first()?))) {
             if kind == 0 {
                 // Zeros fill the file up after the last block.
                 self.unread = if rest.iter().all(|b| *b == 0) {
@@ -345,35 +352,70 @@ impl<'a> Database<'a> {
     }
 
     pub fn string(&self, id: u32) -> Option<String> {
-        self.strings.get(&id).map(|s| decode(s))
+        let text = self.strings.get(&id)?;
+        Some(decode(text.get(..NAME_LIMIT).unwrap_or(text)))
     }
 
-    /// The blocks of a list that starts with this key. The last one points back at its owner or at nothing.
-    pub fn list(&self, head: u32) -> impl Iterator<Item = Block<'a>> {
-        let mut left = self.blocks.len();
+    /// The key of the first block of a list. 0 when there is none.
+    pub fn list_head(&self, list: List) -> u32 {
+        self.lists.get(list as usize).copied().unwrap_or(0)
+    }
+
+    /// The characters of a text block, which are in a block of their own.
+    pub fn string_of(&self, text: &Block<'_>) -> Option<String> {
+        let at = if self.release >= 172 {
+            7 + self.wider()
+        } else {
+            3
+        };
+        let string = self.get_kind(text.word(at), kind::STRING)?;
+        Some(decode(
+            string.text(6 + self.wider(), usize::from(string.half(22))),
+        ))
+    }
+
+    /// The blocks of a chain, from its first one until it leads back to its owner or ends.
+    pub fn chain(&self, head: u32, owner: u32) -> impl Iterator<Item = Block<'a>> {
         let mut key = head;
         std::iter::from_fn(move || {
-            left = left.checked_sub(1)?;
-            let block = self.get(key)?;
-            key = block.next(self.release);
-            if key == head {
-                key = 0;
+            if key == owner || !self.spend(1) {
+                return None;
             }
+            let block = self.get(key)?;
+            key = block.next();
             Some(block)
         })
     }
 
-    pub fn header_list(&self, list: List) -> impl Iterator<Item = Block<'a>> {
-        self.list(self.lists.get(list as usize).copied().unwrap_or(0))
+    /// Takes work from what may be spent on this file. Without this limit a small damaged file could keep the reader
+    /// busy for hours.
+    pub fn spend(&self, steps: usize) -> bool {
+        let left = self.steps.get().checked_sub(steps);
+        self.steps.set(left.unwrap_or(0));
+        left.is_some()
+    }
+
+    /// Whether the limit of [`Database::spend`] was reached.
+    pub fn exhausted(&self) -> bool {
+        self.steps.get() == 0
+    }
+
+    /// 1 from release 17.2 on, which has a word more in most blocks, and 0 before.
+    pub fn wide(&self) -> usize {
+        usize::from(self.release >= 172)
+    }
+
+    /// 1 from release 17.4 on, which has one more word in many blocks, and 0 before.
+    pub fn wider(&self) -> usize {
+        usize::from(self.release >= 174)
     }
 
     /// The names of the subclasses of a class, in the order of their numbers.
     pub fn subclasses(&self, class: u8) -> Vec<String> {
-        let key = self.layer_lists.get(usize::from(class)).copied();
-        let Some(block) = key.and_then(|key| self.get_kind(key, kind::LAYERS)) else {
+        let Some(block) = self.layer_list(class) else {
             return Vec::new();
         };
-        let first = 1 + usize::from(self.release >= 174);
+        let first = 1 + self.wider();
         let count = usize::from(block.half(2));
         let name = |i: usize| {
             if self.release < 165 {
@@ -384,6 +426,22 @@ impl<'a> Database<'a> {
         };
         (0..count).map(name).collect()
     }
+
+    /// The numbers of the subclasses that show only the lands with a connection. Releases before 16.5 keep no flags
+    /// next to the names.
+    pub fn connected_only_layers(&self, class: u8) -> BTreeSet<usize> {
+        let Some(block) = self.layer_list(class).filter(|_| self.release >= 165) else {
+            return BTreeSet::new();
+        };
+        let flags = |i: usize| block.word(2 + self.wider() + i * 3);
+        let layers = 0..usize::from(block.half(2));
+        layers.filter(|i| flags(*i) & CONNECTED_ONLY != 0).collect()
+    }
+
+    fn layer_list(&self, class: u8) -> Option<Block<'a>> {
+        let key = self.layer_lists.get(usize::from(class))?;
+        self.get_kind(*key, kind::LAYERS)
+    }
 }
 
 /// Text in the character set of Western Windows, unless it is UTF-8.
@@ -392,6 +450,10 @@ pub(super) fn decode(bytes: &[u8]) -> String {
 }
 
 /// The length of a block in bytes, or `None` for a kind that is not known or a block that does not fit.
+#[expect(
+    clippy::match_same_arms,
+    reason = "one line per kind in the order of their numbers is easier to check"
+)]
 fn block_len(data: &[u8], release: Release) -> Option<usize> {
     let since = |r: Release| usize::from(release >= r);
     let (g, h) = (since(172), since(174));
@@ -407,12 +469,8 @@ fn block_len(data: &[u8], release: Release) -> Option<usize> {
         0x03 => {
             let head = 3 + g;
             let size = half(head * 4 + 2)?;
-            4 + 2 * g
-                + field_words(
-                    data.get(head * 4).copied()?,
-                    size,
-                    data.get((4 + 2 * g) * 4..)?,
-                )?
+            let value = data.get((4 + 2 * g) * 4..)?;
+            field_words(data.get(head * 4).copied()?, size, value)?.checked_add(4 + 2 * g)?
         }
         0x04 => 5 + h,
         0x05 => 15 + 2 * g,
@@ -503,7 +561,7 @@ fn field_words(kind: u8, size: usize, value: &[u8]) -> Option<usize> {
         0x64 | 0x66 | 0x67 | 0x6A => 1,
         0x69 => 2,
         0x68 | 0x6B | 0x6D..=0x6F | 0x71 | 0x73 | 0x78 => size.div_ceil(4),
-        0x6C => 1 + word_at(value, 0)? as usize,
+        0x6C => (word_at(value, 0)? as usize).checked_add(1)?,
         0x70 | 0x74 => 1 + (half(2)? + 4 * half(0)?).div_ceil(4),
         0xF6 => 20,
         _ if size == 4 || size == 8 => size / 4,
@@ -512,7 +570,7 @@ fn field_words(kind: u8, size: usize, value: &[u8]) -> Option<usize> {
 }
 
 /// The words of one entry of a table of definitions.
-fn definition_words(code: usize, release: Release) -> Option<usize> {
+pub(super) fn definition_words(code: usize, release: Release) -> Option<usize> {
     let since = |r: Release| usize::from(release >= r);
     let g = since(172);
     Some(match code {
