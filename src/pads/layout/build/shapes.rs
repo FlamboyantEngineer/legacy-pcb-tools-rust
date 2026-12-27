@@ -58,15 +58,17 @@ pub(super) fn strokes(path: &Path) -> Vec<Shape> {
     }
     let mut shapes = Vec::new();
     let mut run = vec![path.contour.start];
+    let mut start = path.contour.start;
     for segment in &path.contour.segments {
         match *segment {
             PathSegment::Line { to } => run.push(to),
-            PathSegment::Arc { to, .. } => {
+            PathSegment::Arc { center, to, sweep } => {
                 flush(&mut run, &mut shapes);
                 run = vec![to];
+                shapes.push(Shape::arc_from_points(center, start, to, sweep > 0.0));
             }
         }
-        shapes.extend(arc_shape(&path.contour, segment));
+        start = segment.end();
     }
     flush(&mut run, &mut shapes);
     shapes
@@ -82,20 +84,6 @@ fn flush(run: &mut Vec<Point>, shapes: &mut Vec<Shape>) {
         }),
         _ => shapes.push(Shape::Polyline { points }),
     }
-}
-
-/// The arc of a segment, which starts where the segment before it ends.
-fn arc_shape(contour: &Contour, segment: &PathSegment) -> Option<Shape> {
-    let PathSegment::Arc { center, to, sweep } = *segment else {
-        return None;
-    };
-    let at = contour
-        .segments
-        .iter()
-        .position(|s| std::ptr::eq(s, segment))?;
-    let before = at.checked_sub(1).and_then(|i| contour.segments.get(i));
-    let start = before.map_or(contour.start, PathSegment::end);
-    Some(Shape::arc_from_points(center, start, to, sweep > 0.0))
 }
 
 /// Every side of a path as a line or arc of its own, for the edge of the board.

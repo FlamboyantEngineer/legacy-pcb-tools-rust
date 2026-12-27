@@ -65,8 +65,9 @@ impl Nets {
         self.by_record.get(record).copied().flatten()
     }
 
+    /// How many nets the file has.
     pub fn len(&self) -> usize {
-        self.nets.len()
+        self.by_record.iter().flatten().count()
     }
 
     /// The name of the net of a record.

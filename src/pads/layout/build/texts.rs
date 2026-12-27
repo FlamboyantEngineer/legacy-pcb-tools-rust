@@ -77,6 +77,12 @@ impl Builder {
                 (false, true) => name.to_owned(),
                 (_, false) => value.unwrap_or_default().to_owned(),
             };
+            // A decal of a library has no part to take the text from, so its labels show what they are for.
+            let content = if content.is_empty() && shown.part.name.is_empty() {
+                label.text.content.clone()
+            } else {
+                content
+            };
             if content.is_empty() {
                 continue;
             }
