@@ -11,6 +11,8 @@ const ENTRY_LEN: usize = 128;
 const STORAGE: u8 = 1;
 const STREAM: u8 = 2;
 const ROOT: u8 = 5;
+/// Most folders in each other. The programs use five.
+const MAX_DEPTH: usize = 16;
 
 #[derive(Debug, Clone)]
 struct Entry {
@@ -55,12 +57,13 @@ fn words(data: &[u8]) -> impl Iterator<Item = u32> {
         .map(|w| u32::from_le_bytes(*w))
 }
 
-/// The sectors of a chain. Stops at a mark, at a sector that is not there and at a loop.
-fn chain(fat: &[u32], start: u32) -> Vec<u32> {
+/// The sectors of a chain, of which `last` is the index of the last that is wanted. Stops at a mark, at a sector that
+/// is not there and at a loop.
+fn chain(fat: &[u32], start: u32, last: usize) -> Vec<u32> {
     let mut seen = HashSet::new();
     let mut at = start;
     let mut sectors = Vec::new();
-    while at < FIRST_MARK && seen.insert(at) {
+    while at < FIRST_MARK && sectors.len() <= last && seen.insert(at) {
         sectors.push(at);
         match fat.get(at as usize) {
             Some(next) => at = *next,
@@ -109,7 +112,7 @@ impl<'a> Compound<'a> {
         // A file cannot have more of them than sectors.
         fat_sectors.truncate(data.len() / sector + 1);
         let fat: Vec<u32> = words(&gather(data, sector, sector, &fat_sectors)).collect();
-        let read = |start: u32| gather(data, sector, sector, &chain(&fat, start));
+        let read = |start: u32| gather(data, sector, sector, &chain(&fat, start, usize::MAX));
         let directory: Vec<Entry> = read(u32_at(data, 48)?)
             .as_chunks::<ENTRY_LEN>()
             .0
@@ -121,21 +124,28 @@ impl<'a> Compound<'a> {
         let small = read(root.start);
         let mut entries = Vec::new();
         let mut seen = HashSet::new();
-        let mut open = vec![(String::new(), root.child)];
-        while let Some((folder, id)) = open.pop() {
+        // Streams of a sound file do not share sectors, so together they are not longer than the file. Damaged
+        // ones could make each stream read all of it.
+        let mut room = (data.len() as u64).saturating_mul(2);
+        let mut open = vec![(String::new(), root.child, 0)];
+        while let Some((folder, id, depth)) = open.pop() {
             if id == NO_ENTRY || !seen.insert(id) {
                 continue;
             }
-            let Some(entry) = directory.get(id as usize) else {
+            let Some(mut entry) = directory.get(id as usize).cloned() else {
                 continue;
             };
             let path = format!("{folder}{}", entry.name);
-            open.push((folder.clone(), entry.left));
-            open.push((folder, entry.right));
-            if entry.kind == STORAGE {
-                open.push((format!("{path}/"), entry.child));
+            open.push((folder.clone(), entry.left, depth));
+            open.push((folder, entry.right, depth));
+            if entry.kind == STORAGE && depth < MAX_DEPTH {
+                open.push((format!("{path}/"), entry.child, depth + 1));
             }
-            entries.push((path, entry.clone()));
+            entry.len = entry.len.min(room);
+            if entry.kind == STREAM {
+                room -= entry.len;
+            }
+            entries.push((path, entry));
         }
         entries.sort_by(|a, b| a.0.cmp(&b.0));
         Some(Self {
@@ -160,14 +170,15 @@ impl<'a> Compound<'a> {
     pub fn stream(&self, path: &str) -> Option<Vec<u8>> {
         let mut found = self.entries.iter().filter(|(_, e)| e.kind == STREAM);
         let (_, entry) = found.find(|(p, _)| p.eq_ignore_ascii_case(path))?;
+        let len = usize::try_from(entry.len).unwrap_or(usize::MAX);
         let mut content = if entry.len < self.cutoff {
-            let sectors = chain(&self.small_fat, entry.start);
+            let sectors = chain(&self.small_fat, entry.start, len / self.small_sector);
             gather(&self.small, self.small_sector, 0, &sectors)
         } else {
-            let sectors = chain(&self.fat, entry.start);
+            let sectors = chain(&self.fat, entry.start, len / self.sector);
             gather(self.data, self.sector, self.sector, &sectors)
         };
-        content.truncate(usize::try_from(entry.len).unwrap_or(usize::MAX));
+        content.truncate(len);
         Some(content)
     }
 }
@@ -187,4 +198,118 @@ fn entry(data: &[u8]) -> Option<Entry> {
         // The high half may hold garbage in files with sectors of 512 bytes.
         len: u64::from(u32_at(data, 120)?),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Compound, NO_ENTRY, ROOT, SIGNATURE, STORAGE, STREAM, is_compound};
+
+    const END: u32 = 0xFFFF_FFFE;
+    const SECTOR: usize = 512;
+
+    /// An entry: its name, its kind, the next beside it, the first in it, its first sector and its length.
+    type Row = (&'static str, u8, u32, u32, u32, u32);
+
+    fn directory(rows: &[Row]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for (name, kind, next, child, start, len) in rows {
+            let mut row = [0; 128];
+            let units: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            row[..units.len()].copy_from_slice(&units);
+            row[64] = u8::try_from(units.len() + 2).unwrap();
+            row[66] = *kind;
+            row[68..72].copy_from_slice(&NO_ENTRY.to_le_bytes());
+            row[72..76].copy_from_slice(&next.to_le_bytes());
+            row[76..80].copy_from_slice(&child.to_le_bytes());
+            row[116..120].copy_from_slice(&start.to_le_bytes());
+            row[120..124].copy_from_slice(&len.to_le_bytes());
+            out.extend(row);
+        }
+        out.resize(out.len().next_multiple_of(SECTOR), 0);
+        out
+    }
+
+    /// A file whose first sectors are the table of sectors, the table of small sectors and the directory.
+    fn file(rows: &[Row], sectors: &[&[u8]], links: &[u32]) -> Vec<u8> {
+        let directory = directory(rows);
+        let of_directory = u32::try_from(directory.len() / SECTOR).unwrap();
+        let mut header = SIGNATURE.to_vec();
+        header.resize(SECTOR, 0xFF);
+        header[30..34].copy_from_slice(&[9, 0, 6, 0]);
+        header[48..52].copy_from_slice(&2_u32.to_le_bytes());
+        header[56..60].copy_from_slice(&4096_u32.to_le_bytes());
+        header[60..64].copy_from_slice(&1_u32.to_le_bytes());
+        header[68..72].copy_from_slice(&END.to_le_bytes());
+        header[76..80].copy_from_slice(&0_u32.to_le_bytes());
+        let mut table = vec![END, END];
+        table.extend((1..of_directory).map(|i| 2 + i));
+        table.push(END);
+        table.extend(links);
+        let block = |words: &[u32]| {
+            let mut bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+            bytes.resize(SECTOR, 0xFF);
+            bytes
+        };
+        let mut out = header;
+        out.extend(block(&table));
+        out.extend(block(&[1, END]));
+        out.extend(directory);
+        for sector in sectors {
+            let mut sector = sector.to_vec();
+            sector.resize(SECTOR, 0);
+            out.extend(sector);
+        }
+        out
+    }
+
+    /// The small sectors are sector 3, and a long stream is in the sectors 4 to 11 and 12.
+    fn sample() -> Vec<u8> {
+        let rows = [
+            ("Root Entry", ROOT, NO_ENTRY, 1, 3, 128),
+            ("Views", STORAGE, 2, 3, 0, 0),
+            ("Library", STREAM, NO_ENTRY, NO_ENTRY, 4, 4100),
+            ("Page 1", STREAM, NO_ENTRY, NO_ENTRY, 0, 70),
+        ];
+        let small: Vec<u8> = (0..128).collect();
+        let mut sectors: Vec<&[u8]> = vec![&small];
+        sectors.extend([[7; SECTOR].as_slice(); 9]);
+        file(&rows, &sectors, &[END, 5, 6, 7, 8, 9, 10, 11, 12, END])
+    }
+
+    #[test]
+    fn streams_have_paths_and_contents() {
+        // LG-CAPTURE-1.1
+        let data = sample();
+        assert!(is_compound(&data));
+        let file = Compound::open(&data).unwrap();
+        assert_eq!(
+            file.streams().collect::<Vec<_>>(),
+            ["Library", "Views/Page 1"]
+        );
+        let page: Vec<u8> = (0..70).collect();
+        assert_eq!(file.stream("views/page 1"), Some(page));
+        assert_eq!(file.stream("Library"), Some(vec![7; 4100]));
+        assert_eq!(file.stream("Views"), None);
+    }
+
+    #[test]
+    fn a_loop_of_sectors_ends() {
+        // LG-CAPTURE-1.2
+        let mut data = sample();
+        let link = SECTOR + 5 * 4;
+        data[link..link + 4].copy_from_slice(&4_u32.to_le_bytes());
+        let file = Compound::open(&data).unwrap();
+        assert_eq!(file.stream("Library").map(|s| s.len()), Some(2 * SECTOR));
+    }
+
+    #[test]
+    fn streams_that_share_their_sectors_are_not_all_read() {
+        // LG-CAPTURE-1.2
+        let mut rows = vec![("Root Entry", ROOT, NO_ENTRY, 1, END, 0)];
+        rows.extend((2..=40).map(|next| ("A", STREAM, next, NO_ENTRY, 11, 100_000)));
+        let data = file(&rows, &[[1; SECTOR].as_slice(); 200], &[END; 90]);
+        let file = Compound::open(&data).unwrap();
+        let lengths = file.entries.iter().map(|(_, e)| e.len);
+        assert!(lengths.sum::<u64>() <= 2 * data.len() as u64);
+    }
 }
