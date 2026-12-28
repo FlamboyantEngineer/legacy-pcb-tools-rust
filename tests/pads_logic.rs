@@ -119,6 +119,26 @@ fn files_are_told_by_their_content() {
 }
 
 #[test]
+fn a_prefixed_header_still_names_the_sheet_encoding() {
+    // LG-PSCH-1.1, LG-PSCH-1.3
+    let file = b"\xEF\xBB\xBF \r\n\t*PADS-LOGIC-V9.0-CP1251*\r\n\
+                 *SHT* 1 \xD0\xE5\xE7 -1 ROOT\r\n*END*\r\n";
+    assert_eq!(identify("x.txt", file), Some(FileKind::PadsLogic));
+    let design = read_any("x.txt", file).unwrap();
+    assert_eq!(design.source.version.as_deref(), Some("V9.0"));
+    assert_eq!(sheet(&design, 0).name, "Рез");
+}
+
+#[test]
+fn a_library_code_page_is_not_its_version() {
+    // LG-PSCH-1.1, LG-PSCH-6.1
+    let file = DECALS.replace("-V9*", "-V9-CP1252*");
+    let design = read_any("a.c", file.as_bytes()).unwrap();
+    assert_eq!(design.source.version.as_deref(), Some("V9"));
+    assert_eq!(design.symbols[0].lib_id, "TIMER");
+}
+
+#[test]
 fn the_header_names_version_and_program() {
     // LG-PSCH-1.1
     let source = blinker().source;

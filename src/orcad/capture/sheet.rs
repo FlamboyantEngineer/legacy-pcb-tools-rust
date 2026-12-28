@@ -13,7 +13,7 @@ use super::border::{self, ZONE_TEXT};
 use super::drawing::Spot;
 use super::hierarchy::Scope;
 use super::lettering::{self, with_bars};
-use super::nets::{Reach, Spelling, hidden_label, members};
+use super::nets::{Reach, Spelling, hidden_label, members, with_range};
 use super::page::{Page, Part, Placed, Wire};
 use super::part::{self, Context, shown_texts};
 use super::place::{self, Drawn, Paper, Placement};
@@ -146,6 +146,7 @@ impl Maker<'_, '_> {
 
     /// Adds a label with a drawing of its own.
     pub fn label_at(&mut self, kind: LabelKind, name: &str, at: Point, graphics: Vec<SchGraphic>) {
+        let name = self.position.spelling.of(name);
         let upper = name.to_uppercase();
         let kind = if kind == LabelKind::Local && self.wide_lines.contains(&upper) {
             LabelKind::Global
@@ -153,7 +154,6 @@ impl Maker<'_, '_> {
             kind
         };
         self.labelled.insert(upper);
-        let name = self.position.spelling.of(name);
         self.sheet.labels.push(NetLabel {
             graphics,
             ..hidden_label(kind, name, at)
@@ -505,7 +505,7 @@ impl Maker<'_, '_> {
     }
 
     pub fn is_labelled(&self, name: &str) -> bool {
-        self.labelled.contains(&name.to_uppercase())
+        self.labelled.contains(&with_range(name).to_uppercase())
     }
 }
 

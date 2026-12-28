@@ -100,6 +100,10 @@ pub fn identify(file_name: &str, bytes: &[u8]) -> Option<FileKind> {
 /// When the format is unknown, its version is not supported, or the file is too damaged to open. Smaller faults are
 /// notes in [`Design::diagnostics`].
 pub fn read_any(file_name: &str, bytes: &[u8]) -> Result<Design, Error> {
+    // Parse XML only once here, and let the reader explain malformed documents.
+    if eagle::may_be_xml(bytes) {
+        return eagle::read(file_name, bytes);
+    }
     match identify(file_name, bytes).ok_or(Error::UnknownFormat)? {
         FileKind::AllegroDrawing => orcad::allegro::read(file_name, bytes),
         FileKind::CaptureDesign => orcad::capture::read(file_name, bytes),

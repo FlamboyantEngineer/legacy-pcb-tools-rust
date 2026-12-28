@@ -20,6 +20,8 @@ pub(super) type PadIndex<'n> = HashMap<&'n str, HashMap<String, Vec<usize>>>;
 pub(super) struct Packages<'n> {
     /// By the name of the library, its address when it is a managed one, and the name of the package.
     by_name: HashMap<(&'n str, &'n str, &'n str), &'n Node>,
+    /// By library and package when the requested address is not in the file.
+    fallback: HashMap<(&'n str, &'n str), &'n Node>,
     /// The names of 3D packages by their addresses.
     models: HashMap<&'n str, &'n str>,
 }
@@ -32,12 +34,11 @@ impl<'n> Packages<'n> {
             let address = library.attr("urn").unwrap_or_default();
             for package in library.list("packages") {
                 let key = package.attr("name").unwrap_or_default();
-                for address in [address, ""] {
-                    packages
-                        .by_name
-                        .entry((name, address, key))
-                        .or_insert(package);
-                }
+                packages
+                    .by_name
+                    .entry((name, address, key))
+                    .or_insert(package);
+                packages.fallback.entry((name, key)).or_insert(package);
             }
             for model in library.list("packages3d") {
                 if let (Some(address), Some(name)) = (model.attr("urn"), model.attr("name")) {
@@ -53,7 +54,7 @@ impl<'n> Packages<'n> {
         let (library, package) = (part("library"), part("package"));
         let managed = self.by_name.get(&(library, part("library_urn"), package));
         managed
-            .or_else(|| self.by_name.get(&(library, "", package)))
+            .or_else(|| self.fallback.get(&(library, package)))
             .copied()
     }
 }
@@ -151,7 +152,8 @@ impl Builder<'_> {
     fn moved_text(&mut self, attribute: &Node, part: &Part<'_>, owner: &Owner) {
         let name = attribute.attr("name").unwrap_or_default();
         // An attribute without a place only has a value.
-        let (Some((value, role)), Some(_)) = (part.value_of(name), attribute.attr("layer")) else {
+        let key = name.to_ascii_uppercase();
+        let (Some((value, role)), Some(_)) = (part.value_of(&key), attribute.attr("layer")) else {
             return;
         };
         match attribute.attr("display") {
@@ -167,7 +169,8 @@ impl Builder<'_> {
 pub(super) fn component(part: &Part<'_>, frame: &Frame, package: Option<&Node>) -> Component {
     let mut properties: BTreeMap<_, _> = part.attributes.clone();
     // These two only have the place of the text.
-    properties.retain(|name, _| name != "NAME" && name != "VALUE");
+    properties
+        .retain(|key, _| !key.eq_ignore_ascii_case("NAME") && !key.eq_ignore_ascii_case("VALUE"));
     let description = package.and_then(|p| p.child("description"));
     if let Some(text) = description.map(|d| without_tags(&d.text))
         && !text.is_empty()

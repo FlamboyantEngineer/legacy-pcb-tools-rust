@@ -56,10 +56,12 @@ read a file into the types of `data.rs`, and `map/` turns those into the model. 
 ### 1 File
 
 - **LG-PSCH-1.1** Schematics and libraries are told by their header, and boards and other libraries are left alone. The
-  design names the version and the program.
+  design names the version and the program. A byte order mark, spaces and empty lines before a text header do not
+  change its kind, version or declared code page. Konium Designer also accepts white space before PADS text headers.
 - **LG-PSCH-1.2** Another version of the binary file is refused as not supported, and one that ends early as damaged.
 - **LG-PSCH-1.3** Text is read in the code page that the header names: 1250, 1251 or 1252. Another is read as 1252 and
-  told.
+  told. A UTF-8 header (CP65001) is also recognised. An explicit legacy code page takes precedence even when the
+  bytes would make a valid UTF-8 string.
 - **LG-PSCH-1.4** A section that is not known, or a missing end mark, is told and does not stop the reader.
 - **LG-PSCH-1.5** Damaged files and absurd numbers neither panic nor use more time or memory than the file explains.
 

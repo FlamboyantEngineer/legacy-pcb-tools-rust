@@ -8,12 +8,23 @@ const WINDOWS: [char; 32] = [
     '\u{2dc}', '\u{2122}', '\u{161}', '\u{203a}', '\u{153}', '\u{9d}', '\u{17e}', '\u{178}',
 ];
 
+/// The start of a text after an optional UTF-8 byte order mark and white space.
+pub(crate) fn start(bytes: &[u8]) -> &[u8] {
+    without_mark(bytes).trim_ascii_start()
+}
+
+fn without_mark(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)
+}
+
 /// Text that is UTF-8, or else Windows-1252.
 pub(crate) fn decode(bytes: &[u8]) -> String {
-    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-    if let Ok(text) = std::str::from_utf8(bytes) {
-        return text.to_owned();
-    }
+    let bytes = without_mark(bytes);
+    std::str::from_utf8(bytes).map_or_else(|_| windows(bytes), str::to_owned)
+}
+
+/// A file that names Windows-1252 takes its bytes literally, even when they form valid UTF-8.
+pub(crate) fn windows(bytes: &[u8]) -> String {
     let char_of = |b: &u8| match WINDOWS.get(usize::from(*b).wrapping_sub(0x80)) {
         Some(c) => *c,
         None => char::from(*b),

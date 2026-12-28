@@ -205,6 +205,26 @@ fn a_smashed_part_has_its_texts_where_it_says() {
 }
 
 #[test]
+fn drawing_and_part_placeholders_ignore_ascii_case() {
+    // LG-EPCB-6.1
+    let xml = format!(
+        r#"<eagle><drawing><board><plain>{EDGE}
+        <text x="1" y="1" size="1" layer="21">&gt;drawing_name</text>
+        <text x="1" y="2" size="1" layer="21">&gt;rev</text></plain>
+        <attributes><attribute name="Rev" value="A1"/></attributes>
+        <libraries>{PACKAGE}</libraries><elements>
+        <element name="U1" value="10k" library="parts" package="DUO">
+        <attribute name="Mpn" value="ABC-1"/></element></elements>
+        </board></drawing></eagle>"#
+    );
+    let design = read_any("folder/amp.rev.brd", xml.as_bytes()).unwrap();
+    let board = design.board.unwrap();
+    let shown: Vec<_> = board.texts.iter().map(|t| t.text.text.as_str()).collect();
+    assert_eq!(shown, ["amp.rev", "A1", "U1", "10k", "ABC-1"]);
+    assert_eq!(board.components[0].properties["Mpn"], "ABC-1");
+}
+
+#[test]
 fn a_text_stays_readable() {
     // LG-EPCB-6.3, LG-EPCB-6.4
     let plain = r#"
@@ -309,6 +329,51 @@ fn signals_join_pads_tracks_and_vias() {
         diameter: 1_200_000 + 2 * 101_600,
     };
     assert_eq!(blind.mask, [open, ViaMask::Covered]);
+}
+
+#[test]
+fn vias_can_be_the_only_evidence_of_inner_layers() {
+    // LG-EPCB-2.1, LG-EPCB-4.6
+    let board = Sample {
+        signals: r#"<signal name="VCC">
+            <via x="2" y="3" drill="0.2" extent="1-2"/>
+            <via x="5" y="4" drill="0.2" extent="15-2"/>
+            <via x="8" y="5" drill="0.2" extent="15-16"/>
+            <via x="9" y="8" drill="0.2"/></signal>"#,
+        ..Sample::default()
+    }
+    .board();
+    assert_eq!(board.copper_layer_count, 4);
+    let [top, buried, bottom, through] = &board.vias[..] else {
+        panic!("{} vias", board.vias.len());
+    };
+    assert_eq!(top.span.from, Layer::TOP_COPPER);
+    assert_eq!(top.span.to, Layer::Copper(1));
+    assert_eq!(buried.span.from, top.span.to);
+    assert_eq!(buried.span.to, Layer::Copper(2));
+    assert_eq!(buried.mask, [ViaMask::Covered; 2]);
+    assert_eq!(bottom.span.from, buried.span.to);
+    assert_eq!(bottom.span.to, Layer::BOTTOM_COPPER);
+    assert_eq!(through.span, LayerSpan::THROUGH);
+    assert!(board.vias.iter().all(|v| v.net == Some(0)));
+}
+
+#[test]
+fn a_bad_extent_never_makes_a_through_via() {
+    // LG-EPCB-4.6, LG-CORE-1.5
+    let design = Sample {
+        before_elements: RULES,
+        signals: r#"<signal name="N">
+            <via x="1" y="1" drill="0.2" extent="1-X"/>
+            <via x="2" y="1" drill="0.2" extent="2-2"/>
+            <via x="3" y="1" drill="0.2" extent="8-16"/>
+            <via x="4" y="1" drill="0.2" extent="0-16"/></signal>"#,
+        ..Sample::default()
+    }
+    .read();
+    assert_eq!(codes(&design), ["eagle.pcb.via-without-layers"]);
+    assert_eq!(design.diagnostics[0].items, ["1-X", "2-2", "8-16", "0-16"]);
+    assert_eq!(design.board.unwrap().vias, []);
 }
 
 #[test]
@@ -474,6 +539,22 @@ fn managed_libraries_are_told_apart_by_their_address() {
 }
 
 #[test]
+fn a_local_package_wins_over_a_cloud_package_of_the_same_name() {
+    // LG-EPCB-3.1, LG-EPCB-7.1
+    let cloud = PACKAGE.replace("name=\"parts\"", "name=\"parts\" urn=\"urn:other\"");
+    let cloud = cloud.replace("dx=\"1\"", "dx=\"3\"");
+    let file = format!(
+        r#"<eagle><drawing><board><libraries>{cloud}{PACKAGE}</libraries>
+        <elements><element name="U1" library="parts" package="DUO"/></elements>
+        <signals><signal name="A"><contactref element="U1" pad="1"/></signal></signals>
+        </board></drawing></eagle>"#
+    );
+    let board = read_any("a.brd", file.as_bytes()).unwrap().board.unwrap();
+    assert_eq!(board.pads[0].size.width, 1_000_000);
+    assert_eq!(board.pads[0].net, Some(0));
+}
+
+#[test]
 fn a_library_gives_its_footprints() {
     // LG-EPCB-9.1
     let xml = format!(
@@ -553,9 +634,33 @@ fn tracks_of_a_binary_board_end_on_its_pads() {
 }
 
 #[test]
+fn only_the_kind_inside_the_drawing_counts() {
+    // LG-EAGLE-1.2, LG-CORE-1.1
+    let sheet = b"<eagle><!-- <board/> --><drawing><schematic><libraries><library/>\
+                  </libraries></schematic></drawing></eagle>";
+    assert_eq!(identify("x.brd", sheet), Some(FileKind::EagleSchematic));
+    let library = b"<eagle><drawing><library><description><![CDATA[<board/>]]></description>\
+                    </library></drawing></eagle>";
+    assert_eq!(identify("x.sch", library), Some(FileKind::EagleLibrary));
+    let foreign = b"<other><eagle><drawing><board/></drawing></eagle></other>";
+    assert_eq!(identify("x.brd", foreign), None);
+    assert_eq!(
+        read_any("x.brd", foreign).unwrap_err(),
+        Error::UnknownFormat
+    );
+    let prologue = " ".repeat(5000);
+    let board = format!("<!--{prologue}--><eagle><drawing><board/></drawing></eagle>");
+    assert_eq!(identify("x", board.as_bytes()), Some(FileKind::EagleBoard));
+}
+
+#[test]
 fn a_file_without_a_drawing_is_an_error() {
     // LG-EAGLE-1.4
     let read = |xml: &str| read_any("a.brd", xml.as_bytes()).unwrap_err();
+    assert!(matches!(
+        read("<eagle><drawing><boardname/></drawing></eagle>"),
+        Error::Damaged(_)
+    ));
     assert!(matches!(read("<eagle version=\"9\"/>"), Error::Damaged(_)));
     assert!(matches!(
         read("<eagle version=\"9\"><drawing>"),

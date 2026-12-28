@@ -478,6 +478,21 @@ fn other_layers_keep_their_names() {
 }
 
 #[test]
+fn a_text_layer_record_can_use_the_windows_micro_sign() {
+    // LG-ALLEGRO-2.5
+    let mut drawing = plain(166);
+    let words = [
+        (1, 35 * 4),
+        (2, 0x3456),
+        (10, i32::from_le_bytes(*b"35\xB5m")),
+        (30, i32::from_le_bytes(*b"PLAN")),
+        (31, i32::from(b'E')),
+    ];
+    drawing.add(0x21, [0, 0x18, 0x05], 35, &words);
+    assert_eq!(board(&drawing).thickness, 35_000);
+}
+
+#[test]
 fn the_cross_section_has_thicknesses() {
     // LG-ALLEGRO-2.5
     for release in [172, 174, 181, 190] {

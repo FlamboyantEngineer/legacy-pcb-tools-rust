@@ -29,7 +29,7 @@ pub(super) enum TextKind {
 
 /// The kind of a text file, by its header.
 pub(super) fn kind(bytes: &[u8]) -> Option<TextKind> {
-    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    let bytes = crate::text::start(bytes);
     if !bytes.starts_with(START) {
         return None;
     }
@@ -133,14 +133,6 @@ fn header(line: &str, design: &mut Schematic) {
     }
 }
 
-/// The code page that the header names, as in `CP1250`.
-pub(super) fn code_page(bytes: &[u8]) -> Option<u32> {
-    let header = String::from_utf8_lossy(bytes.get(..HEADER).unwrap_or(bytes));
-    let word = keyword(header.lines().next()?)?;
-    word.split('-')
-        .find_map(|part| part.strip_prefix("CP")?.parse().ok())
-}
-
 /// `*SHT* number name parent-number parent-name`. A sheet of the top level has the parent -1 or 0.
 fn sheet_header(line: &str) -> Sheet {
     let mut fields = Fields::new(line);
@@ -204,11 +196,10 @@ pub(super) fn read_library(text: &str) -> (String, Vec<data::Decal>, Vec<data::P
     let (mut version, mut decals, mut types) = (String::new(), Vec::new(), Vec::new());
     while let Some(line) = lines.next_section() {
         let word = keyword(line).unwrap_or_default();
-        if word.starts_with("PADS-LIBRARY") {
-            word.rsplit('-')
-                .next()
-                .unwrap_or_default()
-                .clone_into(&mut version);
+        if word.starts_with("PADS-LIBRARY")
+            && let Some(value) = word.split('-').find(|v| v.starts_with('V'))
+        {
+            value.clone_into(&mut version);
         }
         if word.starts_with(DECALS) {
             decals.extend(symbols::decals(&mut lines));

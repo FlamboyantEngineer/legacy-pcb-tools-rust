@@ -4,7 +4,7 @@ use ecad_model::Coord;
 use ecad_model::layer::{StackEntry, StackMaterial};
 
 use super::Reader;
-use super::blocks::{Block, definition_words, kind};
+use super::blocks::{Block, decode, definition_words, kind};
 
 /// The kind of a data block that holds one layer of the stack, before 17.2.
 const LAYER_RECORD: u16 = 0x518;
@@ -96,7 +96,7 @@ impl Reader<'_> {
 
 /// A layer as a record of texts of 20 characters each.
 fn row_of_record(block: &Block<'_>) -> Option<Row> {
-    let text = |n: usize| String::from_utf8_lossy(block.text(n, 20)).trim().to_owned();
+    let text = |n: usize| decode(block.text(n, 20)).trim().to_owned();
     let is_copper = match text(30).as_str() {
         "CONDUCTOR" | "PLANE" => true,
         "DIELECTRIC" => false,
@@ -115,20 +115,18 @@ fn row_of_record(block: &Block<'_>) -> Option<Row> {
 
 /// A thickness as the file writes it: metres as a plain number, or the number and the unit that a person typed.
 fn thickness(text: &str) -> Coord {
-    let mut words = text.split_whitespace();
-    let number: f64 = words.next().and_then(|n| n.parse().ok()).unwrap_or(0.0);
-    let metres = match words
-        .next()
-        .unwrap_or_default()
-        .to_ascii_uppercase()
-        .as_str()
-    {
+    let text = text.trim();
+    let value = text.trim_end_matches(char::is_alphabetic);
+    let unit = text.strip_prefix(value).unwrap_or_default();
+    let number: f64 = value.trim_end().parse().unwrap_or_default();
+    let metres = match unit.to_ascii_uppercase().as_str() {
+        "" | "M" => 1.0,
         "MIL" | "MILS" => 25.4e-6,
         "IN" | "INCH" | "INCHES" => 25.4e-3,
         "MM" => 1e-3,
         "CM" => 1e-2,
-        "UM" | "MICRON" | "MICRONS" => 1e-6,
-        _ => 1.0,
+        "UM" | "µM" | "μM" | "MICRON" | "MICRONS" => 1e-6,
+        _ => return 0,
     };
     from_metres(number * metres)
 }
@@ -139,5 +137,28 @@ fn from_metres(metres: f64) -> Coord {
         (metres * 1e9).round() as Coord
     } else {
         0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::thickness;
+
+    #[test]
+    fn layer_units_can_touch_the_number() {
+        // LG-ALLEGRO-2.5
+        for text in [
+            "35um",
+            "35 µm",
+            "0.035mm",
+            "3.5e-5",
+            "3.5e-5 m",
+            "35 MICRONS",
+        ] {
+            assert_eq!(thickness(text), 35_000, "{text}");
+        }
+        assert_eq!(thickness("1.4mil"), 35_560);
+        assert_eq!(thickness("0.002 oz"), 0);
+        assert_eq!(thickness("0.01x"), 0);
     }
 }

@@ -32,22 +32,26 @@ impl Spelling {
     }
 
     fn add(&mut self, name: &str) {
+        let name = with_range(name);
         let first = self.first.entry(name.to_uppercase());
-        let first = first.or_insert_with(|| name.to_owned());
-        if first != name && !self.varied.contains(first) {
+        let first = first.or_insert_with(|| name.clone());
+        if *first != name && !self.varied.contains(first) {
             self.varied.push(first.clone());
         }
     }
 
     /// The name as the model gets it.
     pub fn of(&self, name: &str) -> String {
-        let first = self.first.get(&name.to_uppercase());
-        with_range(first.map_or(name, String::as_str))
+        let name = with_range(name);
+        self.first
+            .get(&name.to_uppercase())
+            .cloned()
+            .unwrap_or(name)
     }
 }
 
 /// A bus name with the range as the model writes it: `D[7..0]` for `D[7:0]` and `D[7-0]`.
-fn with_range(name: &str) -> String {
+pub(super) fn with_range(name: &str) -> String {
     let range = name.strip_suffix(']').and_then(|n| n.rsplit_once('['));
     let Some((bus, range)) = range else {
         return name.to_owned();
@@ -132,7 +136,7 @@ impl Reach {
     }
 
     fn has_port(&self, name: &str) -> bool {
-        self.ports.contains(&name.to_uppercase())
+        self.ports.contains(&with_range(name).to_uppercase())
     }
 }
 
@@ -153,7 +157,25 @@ pub(super) fn hidden_label(kind: LabelKind, name: String, at: Point) -> NetLabel
 
 #[cfg(test)]
 mod tests {
-    use super::{Spelling, members, with_range};
+    use super::{LabelKind, Reach, Spelling, members, with_range};
+
+    #[test]
+    fn a_bus_keeps_its_first_spelling_across_sheets() {
+        // LG-CAPTURE-4.5, LG-CAPTURE-4.6, LG-CAPTURE-4.7
+        let mut spelling = Spelling::default();
+        for name in ["Data[7:0]", "DATA[7-0]", "data[7..0]", "DATA[0:7]"] {
+            spelling.add(name);
+        }
+        assert_eq!(spelling.of("data[7-0]"), "Data[7..0]");
+        assert_eq!(spelling.of("DATA[7..0]"), "Data[7..0]");
+        assert_eq!(spelling.of("data[0..7]"), "DATA[0..7]");
+        assert_eq!(spelling.varied, ["Data[7..0]"]);
+        let mut reach = Reach::default();
+        reach.ports.insert("DATA[7..0]".to_owned());
+        assert_eq!(reach.connector("data[7:0]"), LabelKind::Hierarchical);
+        assert_eq!(reach.supply("Data[7-0]"), LabelKind::Hierarchical);
+        assert_eq!(reach.connector("Data[0-7]"), LabelKind::Local);
+    }
 
     #[test]
     fn a_range_is_written_with_two_dots() {

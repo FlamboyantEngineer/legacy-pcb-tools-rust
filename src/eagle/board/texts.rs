@@ -39,6 +39,16 @@ pub(super) fn attributes<'n>(nodes: impl Iterator<Item = &'n Node>) -> BTreeMap<
     nodes.filter_map(pair).collect()
 }
 
+/// A placeholder uses capitals. Keep the original spelling in component properties.
+fn attribute<'a>(all: &'a BTreeMap<String, String>, name: &str) -> Option<&'a str> {
+    let found = all.get(name).or_else(|| {
+        let mut items = all.iter();
+        let (_, value) = items.find(|(key, _)| key.eq_ignore_ascii_case(name))?;
+        Some(value)
+    });
+    found.map(String::as_str)
+}
+
 /// The names that the texts of a part can refer to.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Part<'a> {
@@ -53,7 +63,7 @@ impl Part<'_> {
             "NAME" => Some((self.name, TextRole::Designator)),
             "VALUE" => Some((self.value, TextRole::Value)),
             _ => {
-                let value = self.attributes.get(name)?;
+                let value = attribute(self.attributes, name)?;
                 Some((value, TextRole::Plain))
             }
         }
@@ -77,7 +87,7 @@ impl Builder<'_> {
         let of_part = part.and_then(|p| p.value_of(&name));
         if let Some((value, role)) = of_part {
             self.write(node, value, role, owner);
-        } else if let Some(value) = self.drawing.attributes.get(&name) {
+        } else if let Some(value) = attribute(self.drawing.attributes, &name) {
             self.write(node, value, TextRole::Plain, owner);
         } else if name == "DRAWING_NAME" {
             self.write(node, self.drawing.name, TextRole::Plain, owner);

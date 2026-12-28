@@ -12,7 +12,7 @@ use ecad_model::{Diagnostic, SourceFormat};
 use super::blocks;
 use super::file::{Folder, Source};
 use super::hierarchy::{Occurrence, Scope};
-use super::nets::{Reach, Spelling, hidden_label, members};
+use super::nets::{Reach, Spelling, hidden_label, members, with_range};
 use super::page::{Block, Page, Part};
 use super::part::{self, Context};
 use super::sheet::{self, Position, file_name, paper};
@@ -137,7 +137,7 @@ fn reach(folder: &Folder, is_root: bool) -> Reach {
     Reach {
         is_root,
         is_split: !is_root && folder.pages.len() > 1,
-        ports: ports.map(|p| p.name.to_uppercase()).collect(),
+        ports: ports.map(|p| with_range(&p.name).to_uppercase()).collect(),
     }
 }
 
