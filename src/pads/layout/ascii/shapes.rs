@@ -266,7 +266,13 @@ fn finish_text(lines: &mut Lines<'_>, text: &mut Text, style: Style) {
     }
 }
 
-fn is_font(line: &str) -> bool {
+/// Whether a line is the place of a text. A corner with an arc has more numbers.
+pub(super) fn is_place(line: &str) -> bool {
+    let row = words(line);
+    (0..6).all(|i| number(row.get(i)).is_some()) && number(row.get(6)).is_none()
+}
+
+pub(super) fn is_font(line: &str) -> bool {
     let first = line.trim_start().split([',', ':', ' ']).next();
     matches!(
         first,

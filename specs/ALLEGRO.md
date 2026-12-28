@@ -57,7 +57,8 @@ some items.
 - **LG-ALLEGRO-2.1** The subclasses of the class ETCH are the copper layers, from the top, with their names.
 - **LG-ALLEGRO-2.2** The program has no silkscreen layer. What the silkscreen film prints is on it: the film with the
   fewest layers among those without copper that hold the silkscreen of the packages or the automatic one. The board edge
-  and the drawing format in this film are left out.
+  and the drawing format in this film are left out. One film can print both sides. Then the subclasses with `BOT` in
+  their names are on the bottom, and all others on the top. A film of one side alone goes first.
 - **LG-ALLEGRO-2.3** Without such a film, the silkscreen subclasses of packages, board and designators are on it.
 - **LG-ALLEGRO-2.4** Assembly, place bound, mask and paste subclasses have layers of the model. Every other class and
   subclass is a mechanical layer with the name `CLASS/SUBCLASS`.
@@ -75,6 +76,7 @@ some items.
   3D model.
 - **LG-ALLEGRO-3.3** A pad has the position of its pin on the board, its number, its name and its net.
 - **LG-ALLEGRO-3.4** The padstack gives a pad its copper on each layer, its hole or slot, and its mask and paste openings.
+  An opening around a hole without a land keeps its size too.
 - **LG-ALLEGRO-3.5** A pad with a changed padstack has the copper of the original one.
 
 ### 4. Copper
@@ -86,16 +88,19 @@ some items.
 - **LG-ALLEGRO-4.4** On a layer with the flags 0x600, only the lands with a connection exist: those with the end of a
   track of the same net, or in filled copper of the same net.
 - **LG-ALLEGRO-4.5** What belongs to the definition of a footprint is not on the board. The placements have copies.
+  This includes boundaries.
 
 ### 5. Nets
 
-- **LG-ALLEGRO-5.1** Nets have their names, and the name of their physical constraint set as their class.
-- **LG-ALLEGRO-5.2** A group of kind 3 with two nets is a differential pair. The names say which net is the positive one.
+- **LG-ALLEGRO-5.1** Nets have their names, without spaces around them, and the name of their physical constraint set as their class.
+- **LG-ALLEGRO-5.2** A group of kind 3 with two nets is a differential pair. The names say which net is the positive one:
+  the last character in which they differ is a sign, `N`, `-`, `C` or `M` for the negative and `P`, `+` or `T` for the
+  positive net. Where one name has a sign more than the other (`CLK_N` and `CLK`), the net without it is the other one.
 
 ### 6. Artwork
 
 - **LG-ALLEGRO-6.1** The board edge is on OUTLINE or DESIGN_OUTLINE of the board geometry, or on the drawing format, and
-  the cutouts on CUTOUT. Gaps of up to 0.1 mm are closed where the
+  the cutouts on CUTOUT, which is never the edge itself. Gaps of up to 0.1 mm are closed where the
   edge does not close otherwise, as where a part draws a piece of it. Without a closed edge the board opens with the
   note `no-outline`.
 - **LG-ALLEGRO-6.2** A text has its place, angle, alignment and mirroring, and the size of its text block.

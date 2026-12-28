@@ -13,6 +13,7 @@ type Piece = (u8, u8, &'static [Place]);
 type Connection = (u32, u16, u16, &'static [Place]);
 
 /// A record of a fixed length whose fields are set by their places.
+#[derive(Clone)]
 struct Record(Vec<u8>);
 
 impl Record {
@@ -392,6 +393,11 @@ fn add_nets(tables: &mut Tables) {
 
 /// The file. `objects` is what follows the tables.
 fn file(version: u8, objects: &[u8]) -> Vec<u8> {
+    file_with(version, objects, |_| {})
+}
+
+/// The file with more in the tables of its sheet.
+fn file_with(version: u8, objects: &[u8], more: impl Fn(&mut Tables)) -> Vec<u8> {
     let mut file = vec![0; 32];
     file[..4].copy_from_slice(&[0x00, 0xFE, version, 0x00]);
     design_tables().write(&mut file, 8, &0x24_u32.to_le_bytes());
@@ -403,6 +409,7 @@ fn file(version: u8, objects: &[u8]) -> Vec<u8> {
     add_part_types(&mut sheet);
     add_parts(&mut sheet);
     add_nets(&mut sheet);
+    more(&mut sheet);
     sheet.write(&mut file, 12, &[]);
     file.extend(objects);
     file
@@ -479,4 +486,31 @@ fn damaged_binary_files_do_not_panic() {
             assert!(pins(&design) < 1000, "{at}");
         }
     }
+}
+
+#[test]
+fn texts_that_many_drawings_share_have_a_limit() {
+    // LG-PSCH-1.5
+    let bytes = file_with(13, &[0; 4], |sheet| {
+        let first = sheet.0[0].0 as u16;
+        let text = |at: u16| {
+            let next = if at == 0 { u16::MAX } else { first + at - 1 };
+            Record::new(32)
+                .half(22, 100)
+                .byte(30, 10)
+                .half(24, next)
+                .none(26)
+        };
+        sheet.records(0, (0..2_000).map(text).collect());
+        let drawing = Record::new(80).none(48).none(52).half(64, 2_000);
+        let drawings = (0..200).map(|_| drawing.clone().half(66, first + 1_999));
+        sheet.records(2, drawings.collect());
+    });
+    let design = read(&bytes);
+    let [note] = design.diagnostics.as_slice() else {
+        panic!("{:?}", design.diagnostics);
+    };
+    assert_eq!(note.code, "pads.sch.too-large");
+    let texts = sheet(&design, 0).texts.len();
+    assert!((200_000..=250_000).contains(&texts), "{texts}");
 }

@@ -1,5 +1,6 @@
 //! Files made of single records, and one real schematic.
 
+use super::shapes::unique_names;
 use super::{identify, read};
 use crate::eagle::tree::Node;
 use crate::{Error, FileKind};
@@ -130,7 +131,7 @@ fn technologies_can_have_attributes() {
     bytes[device + 6] = 0x7F;
     let end = bytes.len();
     bytes.truncate(end - 4 - 13 - 4);
-    let texts = b"\x01MPN\x01MF\x04\x02RC-1\x02Acme\0A \xB5 resistor\0";
+    let texts = b"\x01MPN\x01MF\x04\x02RC-1\x02Acm\xE9\0A \xB5 resistor\0";
     bytes.extend(u32::try_from(texts.len()).unwrap().to_le_bytes());
     bytes.extend(texts);
     bytes.extend([0; 4]);
@@ -141,7 +142,7 @@ fn technologies_can_have_attributes() {
     assert_eq!(technology.attr("name"), Some(""));
     let attributes: Vec<_> = technology.all("attribute").collect();
     assert_eq!(attributes[1].attr("name"), Some("MF"));
-    assert_eq!(attributes[1].attr("value"), Some("Acme"));
+    assert_eq!(attributes[1].attr("value"), Some("Acmé"));
 }
 
 /// The wires of a board that has only these.
@@ -202,6 +203,44 @@ fn unknown_records_are_left_out() {
     assert_eq!(items[0].attr("x"), Some("0.0005"));
     assert_eq!(items[0].attr("drill"), Some("2"));
     assert_eq!(items[1].attr("rot"), Some("SMR90"));
+}
+
+#[test]
+fn names_of_a_list_are_told_apart() {
+    // LG-EAGLE-2.7
+    let names = ["A", "A_3", "A", "", "A", "LIB4"];
+    let unique = unique_names(names.into_iter(), "LIB");
+    assert_eq!(unique, ["A", "A_3", "A_4", "LIB4", "A_5", "LIB4_6"]);
+}
+
+#[test]
+fn libraries_of_one_name_are_told_apart() {
+    // LG-EAGLE-2.7, LG-EAGLE-3.5
+    let bytes = library();
+    // The records of the library without the first one of the file, twice in a schematic with a part of each.
+    let (records, _) = bytes.as_chunks::<24>();
+    let own: Vec<_> = records[1..15].to_vec();
+    let part = |library: u8, name: &[u8], value: &[u8]| {
+        let refers = [library, 0, 1, 0, 1, 2, 0];
+        record(0x38, &[(4, &refers), (11, name), (16, value)])
+    };
+    let mut all = vec![record(0x14, &[(4, &[28]), (8, &[3])])];
+    all.extend(own.iter().chain(&own));
+    all.push(record(0x1A, &[(12, &[2])]));
+    all.push(part(1, b"R1", b"RESBCX"));
+    all.push(part(2, b"R2", b"RESXBC"));
+    let drawing = drawing(&file(5, &all, b"A\0B\0"));
+    let schematic = drawing.child("schematic").unwrap();
+    let libraries: Vec<_> = schematic
+        .list("libraries")
+        .filter_map(|l| l.attr("name"))
+        .collect();
+    assert_eq!(libraries, ["PARTS", "PARTS_2"]);
+    let parts: Vec<_> = schematic.list("parts").collect();
+    let of = |name| [parts[0].attr(name), parts[1].attr(name)];
+    assert_eq!(of("library"), [Some("PARTS"), Some("PARTS_2")]);
+    // The name of the device has the technology before the package, and is no value of its own.
+    assert_eq!(of("value"), [None, Some("RESXBC")]);
 }
 
 #[test]

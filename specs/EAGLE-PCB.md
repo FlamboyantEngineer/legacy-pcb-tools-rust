@@ -39,6 +39,7 @@ What the elements of a `.brd` file and the packages of a `.lbr` file become in t
 - **3.3** The layers of a mirrored part change sides. Copper layer n becomes 17 − n.
 - **3.4** The attributes are properties, beside the description of the package without its HTML, the name and address of the 3D package and the address of the library. A 3D package has no file, so there is no model.
 - **3.5** The variants of the design have the parts that they leave out and the values that they change. `populate="no"` on an element marks the part itself.
+- **3.6** The packages of all parts draw 1,000,000 elements at most, counting them for each part. The parts after that are there without pads and drawings, with a note.
 
 ## LG-EPCB-4 Pads and vias
 
@@ -58,13 +59,13 @@ What the elements of a `.brd` file and the packages of a `.lbr` file become in t
 - **5.2** `curve` is the angle of an arc, positive for counter-clockwise. Below 0.01° it is a line.
 - **5.3** A circle without a width is a disc. A rectangle turns about its middle. A polygon is filled, with a line of its width around it.
 - **5.4** An area on a restrict layer is a keep-out zone.
-- **5.5** A dimension is drawn: lines, arrows and the measured length in its unit.
+- **5.5** A dimension is drawn: lines, arrows and the measured length in its unit. A package can have dimensions too.
 
 ## LG-EPCB-6 Texts
 
 - **6.1** Placeholders such as `>NAME` and `>VALUE` show the values of the part, then the attributes of the part, those of the drawing, and `>DRAWING_NAME` the name of the file. One without a value is left out with a note.
   Attribute references ignore ASCII letter case. The drawing name excludes the folders and file extension.
-- **6.2** A smashed part has its texts where its attributes say, in the way that `display` says.
+- **6.2** A smashed part has its texts where its attributes say, in the way that `display` says. Texts of its package that show something of the drawing stay where they are.
 - **6.3** A text that would be upside down is turned half around, about its own middle, unless it has spin. For the bottom this counts as seen from below.
 - **6.4** The vector font is drawn with lines, whose width is `ratio` percent of the size. The size includes that width. The other two fonts are Arial and Courier New.
 
@@ -78,6 +79,7 @@ What the elements of a `.brd` file and the packages of a `.lbr` file become in t
 
 - **8.1** The lines on layer 20, of the board and of its parts, are joined to outlines and cut-outs. What does not close, and a board without an outline, give a warning.
 - **8.2** Straight lines of 0.4 mm or more on layer 20 that are no part of a closed outline are slots of that width.
+  A closed outline of wide lines is the edge, unless leaving out all wide lines closes more of the others and keeps the size of the board, as where a slot begins at the edge.
 
 ## LG-EPCB-9 Footprints
 
@@ -98,6 +100,7 @@ The codes start with `eagle.pcb.` for a board and `eagle.lib.` for a library.
 | `outline-open`, `outline-missing` | warning | 8.1 |
 | `layer-missing` | warning | A drawing is on a copper layer that the board does not have |
 | `polygon-without-area` | warning | A polygon has too few corners |
+| `too-large` | warning | 3.6 |
 | `package-missing`, `pad-missing` | warning | A reference leads nowhere |
 | `via-without-layers` | warning | A via has an invalid extent or reaches fewer than two copper layers |
 

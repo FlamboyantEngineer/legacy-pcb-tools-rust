@@ -55,7 +55,8 @@ impl Layers {
     }
 
     /// Gives each layer with a use its place, the surest first: the layers that an outer copper layer names as its
-    /// own, then those whose names say their side, then those with the usual number. A place is given once.
+    /// own, then those whose names say their side, then those with the usual number, then the drill layer. A place is
+    /// given once.
     fn technical(&mut self, rows: &[LayerRow]) {
         let mut taken: BTreeSet<Layer> = BTreeSet::new();
         let side_of = |row: &LayerRow| match row.of {
@@ -65,7 +66,7 @@ impl Layers {
         };
         let rows: Vec<&LayerRow> = rows.iter().filter(|r| r.number > self.copper).collect();
         let named = |row: &LayerRow| layer_of(kind_of(row), side_word(&row.name)?);
-        let ways: [Way<'_>; 3] = [
+        let ways: [Way<'_>; 4] = [
             &|row| layer_of(kind_of(row), side_of(row)?),
             &named,
             &|row| {
@@ -73,6 +74,8 @@ impl Layers {
                 let same = kind_of(row) == usual.0 || kind_of(row) == LayerKind::Unassigned;
                 (same && row.name.is_empty()).then(|| layer_of(usual.0, usual.1))?
             },
+            // The layer for the drill has no side that its name could say.
+            &|row| (row.kind == LayerKind::Drill).then_some(Layer::Drill),
         ];
         let mut found = Vec::new();
         for way in ways {

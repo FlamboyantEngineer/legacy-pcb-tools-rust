@@ -66,20 +66,26 @@ pub enum FileKind {
     EagleSchematic,
     /// An EAGLE library with footprints and symbols (`.lbr`).
     EagleLibrary,
-    /// A PADS Layout board, binary or ASCII (`.pcb`, `.asc`), or its library of decals (`.d`).
+    /// A PADS Layout board, binary or ASCII (`.pcb`, `.asc`).
     PadsLayout,
-    /// A PADS Logic schematic, binary or ASCII (`.sch`, `.txt`), or its libraries of symbols and part types
-    /// (`.c`, `.p`).
+    /// A PADS Logic schematic, binary or ASCII (`.sch`, `.txt`).
     PadsLogic,
+    /// An ASCII library of PADS: footprints (`.d`), symbols (`.c`) or part types (`.p`).
+    PadsLibrary,
 }
 
 /// What a file is, by its content. The name only decides where the content does not.
+///
+/// A damaged file is still what it was, as far as that can be told, and [`read_any`] says what is wrong with it.
 pub fn identify(file_name: &str, bytes: &[u8]) -> Option<FileKind> {
     if let Some(kind) = eagle::identify(bytes) {
         return Some(kind);
     }
-    if orcad::capture::is_design(bytes) {
+    if orcad::capture::is_design(file_name, bytes) {
         return Some(FileKind::CaptureDesign);
+    }
+    if pads::layout::is_library(bytes) || pads::logic::is_library(bytes) {
+        return Some(FileKind::PadsLibrary);
     }
     if pads::layout::is_layout(file_name, bytes) {
         return Some(FileKind::PadsLayout);
@@ -111,6 +117,9 @@ pub fn read_any(file_name: &str, bytes: &[u8]) -> Result<Design, Error> {
             eagle::read(file_name, bytes)
         }
         FileKind::PadsLayout => pads::layout::read(file_name, bytes),
-        FileKind::PadsLogic => pads::logic::read(file_name, bytes),
+        FileKind::PadsLibrary if pads::layout::is_library(bytes) => {
+            pads::layout::read(file_name, bytes)
+        }
+        FileKind::PadsLogic | FileKind::PadsLibrary => pads::logic::read(file_name, bytes),
     }
 }

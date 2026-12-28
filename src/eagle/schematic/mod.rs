@@ -1,6 +1,5 @@
 //! Schematics and symbols of EAGLE.
 
-mod budget;
 mod drawing;
 mod library;
 mod page;
@@ -15,9 +14,10 @@ use ecad_model::schematic::{SchSymbol, Schematic};
 use ecad_model::{Diagnostic, Variant};
 
 use super::Node;
+use super::budget::Budget;
 use crate::notes::Notes;
-use budget::Budget;
 use drawing::Look;
+pub(super) use library::full_name;
 use library::{Libraries, Library, attributes, description, name};
 use page::{Page, Shared, page_name};
 use scope::{Definition, Scope};
@@ -105,6 +105,8 @@ impl Reader<'_, '_> {
             scope: Scope::default(),
             around: Vec::new(),
         }]);
+        // How many sheets there will be, with those of the uses that wait.
+        let mut promised = top.node.list("sheets").count();
         while let Some(this) = uses.pop_front() {
             self.variants_of(&this);
             let pages = this.definition.node.list("sheets").count();
@@ -125,16 +127,13 @@ impl Reader<'_, '_> {
                 let mut page = Page::new(this.definition, &this.scope, i, &values, shared);
                 for instance in node.list("moduleinsts") {
                     let module = instance.attr("module").and_then(|m| modules.get(m));
-                    let waiting = uses.len() + out.sheets.len() + pages - i;
+                    let count = module.map_or(0, |m| m.node.list("sheets").count()).max(1);
                     let refused = match module {
                         None => Some("eagle.sch.missing-module"),
                         Some(m) if this.around.contains(&name(m.node)) => {
                             Some("eagle.sch.module-in-itself")
                         }
-                        Some(m)
-                            if waiting + m.node.list("sheets").count() > MOST_SHEETS
-                                || !self.budget.take(m.size) =>
-                        {
+                        Some(m) if promised + count > MOST_SHEETS || !self.budget.take(m.size) => {
                             Some("eagle.sch.too-many-modules")
                         }
                         Some(_) => None,
@@ -142,16 +141,21 @@ impl Reader<'_, '_> {
                     if let Some(code) = refused {
                         page.shared.notes.add(refusal(code), name(instance));
                     }
-                    let Some(module) = module else {
+                    // Each instance has the ports of its module.
+                    let ports =
+                        |m: &&Definition<'_>| self.budget.take(m.node.list("ports").count());
+                    let Some(module) = module.filter(ports) else {
                         continue;
                     };
                     let scope = this.scope.inside(this.definition, instance, module.node);
-                    let count = module.node.list("sheets").count().max(1);
-                    let files: Vec<String> = (0..count)
+                    // One without its sheets is a single box.
+                    let shown = if refused.is_none() { count } else { 1 };
+                    let files: Vec<String> = (0..shown)
                         .map(|i| module_file(self.file_name, &scope, i))
                         .collect();
                     page.module(instance, module.node, &files);
                     if refused.is_none() {
+                        promised += count;
                         let around = this.around.iter().copied();
                         uses.push_back(Use {
                             definition: module,

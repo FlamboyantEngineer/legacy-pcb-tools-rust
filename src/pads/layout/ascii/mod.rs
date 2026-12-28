@@ -24,7 +24,7 @@ use crate::Error;
 /// The first word of a board file.
 const HEADER: &str = "!PADS-POWERPCB";
 
-/// The names of the sections, as far as they tell them apart.
+/// How the names of the sections begin, as far as that tells them apart. All of them end with a star.
 const SECTIONS: [&str; 20] = [
     "*PCB*",
     "*REUSE*",
@@ -84,10 +84,10 @@ pub(super) fn read(bytes: &[u8]) -> Result<Layout, Error> {
         } else {
             Columns::Level
         },
-        fonts: major >= 9,
+        fonts: (9..2000).contains(&major),
     };
     all.retain(|line| !line.trim_start().starts_with("*REMARK*"));
-    let sections = sections(&all);
+    let sections = sections(&all, style.fonts);
     let mut layout = Layout {
         version,
         notes,
@@ -138,12 +138,33 @@ struct Section<'a> {
     lines: &'a [&'a str],
 }
 
-/// Splits the lines at the names of the sections.
-fn sections<'a>(all: &'a [&'a str]) -> Vec<Section<'a>> {
-    let starts = |line: &str| SECTIONS.iter().any(|name| line.starts_with(name));
-    let heads: Vec<usize> = (0..all.len())
-        .filter(|&i| all.get(i).is_some_and(|line| starts(line)))
-        .collect();
+/// Whether a line is the name of a section, such as `*PART*       ITEMS`.
+fn is_heading(line: &str) -> bool {
+    let name = line.strip_prefix('*').and_then(|l| l.split_once('*'));
+    let plain = |c: char| c.is_ascii_uppercase() || matches!(c, '_' | ' ');
+    name.is_some_and(|(name, _)| name.chars().all(plain))
+        && SECTIONS.iter().any(|start| line.starts_with(start))
+}
+
+/// Splits the lines at the names of the sections. What a text says is no name, whatever it is.
+fn sections<'a>(all: &'a [&'a str], fonts: bool) -> Vec<Section<'a>> {
+    let mut heads: Vec<usize> = Vec::new();
+    let mut has_texts = false;
+    let mut place = false;
+    for (index, line) in all.iter().enumerate() {
+        if place {
+            // The font can stand between the place of a text and its content.
+            place = fonts
+                && shapes::is_font(line)
+                && all.get(index - 1).is_some_and(|l| shapes::is_place(l));
+        } else if is_heading(line) {
+            heads.push(index);
+            let with = ["*TEXT*", "*LINES*", "*PARTD"];
+            has_texts = with.iter().any(|name| line.starts_with(name));
+        } else {
+            place = has_texts && shapes::is_place(line);
+        }
+    }
     let ends = heads.iter().skip(1).copied().chain([all.len()]);
     let sections = heads.iter().zip(ends).filter_map(|(&head, end)| {
         Some(Section {

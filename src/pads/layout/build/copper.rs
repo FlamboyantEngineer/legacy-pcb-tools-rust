@@ -5,19 +5,43 @@ use std::collections::HashMap;
 use ecad_model::board::{
     Component, ComponentId, Graphic, Jumper, NetId, Pad, TestPoint, Track, Via, Zone,
 };
-use ecad_model::geometry::{Polygon, Shape, Stroke};
+use ecad_model::geometry::{Contour, Polygon, Shape, Stroke};
 use ecad_model::layer::LayerSpan;
-use ecad_model::{Diagnostic, Layer, Side};
+use ecad_model::outline::point_in_polygon;
+use ecad_model::{Diagnostic, Layer, Point, Side};
 
 use super::Builder;
 use super::layers::Layers;
 use super::pads::{Frame, land_on, pad, via_mask};
 use super::parts::stroke;
-use super::shapes::{Area, areas, closed, grown, is_drawn, sides, strokes};
+use super::shapes::{Area, TOLERANCE, areas, closed, grown, is_drawn, sides, strokes};
 use crate::pads::layout::model::{
     self, Drawing, DrawingKind, Layout, Net, Piece, PieceKind, Pour, PourKind, PourPiece,
     Restrictions, Segment,
 };
+
+/// A filled area on the board.
+struct Filled {
+    zone: usize,
+    /// The place among the polygons of the zone.
+    polygon: usize,
+    points: Vec<Point>,
+    /// The area of the box around it.
+    size: i128,
+}
+
+/// The filled area that a hole is in: the smallest one, since an island can lie in the hole of another area.
+fn around<'a>(fills: &'a [Filled], hole: &Contour) -> Option<&'a Filled> {
+    if let [only] = fills {
+        return Some(only);
+    }
+    let holds = |fill: &&Filled| point_in_polygon(hole.start, &fill.points);
+    fills
+        .iter()
+        .filter(holds)
+        .min_by_key(|fill| fill.size)
+        .or(fills.first())
+}
 
 impl Builder {
     /// Adds a drawing. The lines of the board's edge are collected in `edge`.
@@ -247,8 +271,7 @@ impl Builder {
                 zones.insert(&pour.name, zone);
             }
         }
-        // Each filled area with the zone and the index of its polygon there.
-        let mut fills: HashMap<&str, Vec<(usize, usize)>> = HashMap::new();
+        let mut fills: HashMap<&str, Vec<Filled>> = HashMap::new();
         for pour in pours.iter().filter(|p| p.kind == PourKind::Fill) {
             let owner = pour.owner.as_deref().and_then(|o| zones.get(o).copied());
             let made = self.fill(pour, owner);
@@ -258,7 +281,8 @@ impl Builder {
             match pour.kind {
                 PourKind::Void => {
                     let owner = pour.owner.as_deref().and_then(|o| fills.get(o));
-                    self.void(pour, owner.map(Vec::as_slice).unwrap_or_default());
+                    let owner = owner.map(Vec::as_slice).unwrap_or_default();
+                    self.holes(pour, pour.pieces.iter(), owner);
                 }
                 PourKind::Thermal => {
                     let owner = pour.owner.as_deref().and_then(|o| zones.get(o).copied());
@@ -267,7 +291,9 @@ impl Builder {
                 PourKind::Outline | PourKind::Fill => {}
             }
         }
-        for zone in zones.into_values() {
+        let mut outlines: Vec<usize> = zones.into_values().collect();
+        outlines.sort_unstable();
+        for zone in outlines {
             let Some(zone) = self.board.zones.get(zone) else {
                 continue;
             };
@@ -308,9 +334,9 @@ impl Builder {
         first
     }
 
-    fn fill(&mut self, pour: &Pour, zone: Option<usize>) -> Vec<(usize, usize)> {
-        let mut made = Vec::new();
-        for piece in &pour.pieces {
+    fn fill(&mut self, pour: &Pour, zone: Option<usize>) -> Vec<Filled> {
+        let mut made: Vec<Filled> = Vec::new();
+        for piece in pour.pieces.iter().filter(|p| !p.cut) {
             if pour.grid > piece.width.max(1) {
                 self.notes.add(
                     Diagnostic::info(
@@ -335,28 +361,45 @@ impl Builder {
             let Some(zone_of) = self.board.zones.get_mut(zone) else {
                 continue;
             };
-            made.push((zone, zone_of.fill.len()));
+            let bounds = outline.bbox();
+            let across = bounds.max - bounds.min;
+            made.push(Filled {
+                zone,
+                polygon: zone_of.fill.len(),
+                points: outline.flatten(TOLERANCE),
+                size: i128::from(across.x) * i128::from(across.y),
+            });
             zone_of.fill.push(Polygon::simple(outline));
         }
+        self.holes(pour, pour.pieces.iter().filter(|p| p.cut), &made);
         made
     }
 
-    fn void(&mut self, pour: &Pour, fills: &[(usize, usize)]) {
-        let Some(&(zone, polygon)) = fills.first() else {
-            self.notes.add(
-                Diagnostic::warning(
-                    "pads.pcb.void-without-fill",
-                    "A hole in poured copper names no filled area, so it was left out.",
-                ),
-                pour.name.clone(),
-            );
-            return;
-        };
-        let holes = pour.pieces.iter().filter_map(|p| inked(p, -1));
-        let holes: Vec<_> = holes.collect();
-        let zone = self.board.zones.get_mut(zone);
-        if let Some(fill) = zone.and_then(|z| z.fill.get_mut(polygon)) {
-            fill.holes.extend(holes);
+    /// Cuts holes out of the filled areas that they lie in.
+    fn holes<'a>(
+        &mut self,
+        pour: &Pour,
+        pieces: impl Iterator<Item = &'a PourPiece>,
+        fills: &[Filled],
+    ) {
+        for piece in pieces {
+            let Some(hole) = inked(piece, -1) else {
+                continue;
+            };
+            let Some(fill) = around(fills, &hole) else {
+                self.notes.add(
+                    Diagnostic::warning(
+                        "pads.pcb.void-without-fill",
+                        "A hole in poured copper names no filled area, so it was left out.",
+                    ),
+                    pour.name.clone(),
+                );
+                return;
+            };
+            let zone = self.board.zones.get_mut(fill.zone);
+            if let Some(polygon) = zone.and_then(|z| z.fill.get_mut(fill.polygon)) {
+                polygon.holes.push(hole);
+            }
         }
     }
 
@@ -384,7 +427,7 @@ impl Builder {
 
 /// The edge of the copper along an outline that a pen was drawn along. `side` is 1 for copper inside the outline and
 /// -1 for copper around it.
-fn inked(piece: &PourPiece, side: i64) -> Option<ecad_model::geometry::Contour> {
+fn inked(piece: &PourPiece, side: i64) -> Option<Contour> {
     if !is_drawn(&piece.path.contour) {
         return None;
     }

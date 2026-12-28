@@ -11,7 +11,7 @@ use eframe::egui::Ui;
 use pcb_scene3d::SceneOptions;
 use pcb_scene3d::loaders::EmbeddedModels;
 
-use crate::opened::{Opened, Picked};
+use crate::opened::{Opened, Picked, part_named};
 
 /// Which view is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,7 +130,7 @@ impl Views {
         let part = clicked.and_then(|hit| board.components.get(hit.component?));
         Some(Picked {
             net: None,
-            part: part.map(|c| c.designator.clone()),
+            part: part.and_then(|c| part_named(&c.designator)),
         })
     }
 

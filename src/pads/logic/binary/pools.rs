@@ -19,6 +19,8 @@ const MARK: u32 = 0x24;
 /// The first three words of a sheet.
 const SHEET_MARK: [u32; 3] = [20, 5, 20];
 const SHEET_HEADER_LEN: usize = 20;
+/// How many records one of a chain counts for. The same goes for this many bytes of a string.
+const LINK: usize = 32;
 /// The largest number of sheets. The program itself stops at 1024.
 const MAX_SHEETS: usize = 4096;
 /// A coordinate on a sheet is a signed number of 2 mils from here.
@@ -154,6 +156,12 @@ impl<'a> Pool<'a> {
         self.bytes.get(start..start.checked_add(len)?).map(Record)
     }
 
+    /// A record that another one names as the next of a chain, unless too many were taken.
+    pub fn linked(&self, index: usize, len: usize) -> Option<Record<'a>> {
+        let record = self.get(index, len)?;
+        (self.allowed(LINK) == LINK).then_some(record)
+    }
+
     /// `count` records from `first`, as many of them as there are.
     pub fn slice(
         &self,
@@ -167,9 +175,15 @@ impl<'a> Pool<'a> {
         from_start.chunks_exact(len.max(1)).map(Record).take(count)
     }
 
-    /// The string at a place of a heap.
+    /// The string at a place of a heap. A long one counts as several records.
     pub fn string(&self, at: usize) -> String {
-        string(self.bytes.get(at..).unwrap_or_default())
+        let text = self.bytes.get(at..).unwrap_or_default();
+        let text = text.split(|b| *b == 0).next().unwrap_or_default();
+        let cost = text.len() / LINK;
+        if self.allowed(cost) < cost {
+            return String::new();
+        }
+        text::decode(text)
     }
 
     /// `count` strings that follow each other from a place of a heap.

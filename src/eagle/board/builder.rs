@@ -14,6 +14,7 @@ use super::layers::{Layers, Place};
 use super::rules::Rules;
 use super::turn::{Frame, Turn};
 use super::values::{coordinate, layer, length, number, point, yes};
+use crate::eagle::budget::Budget;
 use crate::eagle::tree::Node;
 use crate::notes::Notes;
 
@@ -23,6 +24,9 @@ const LEAST_CURVE: f64 = 0.01;
 const NO_STROKE: Coord = -1;
 /// The rank of an area that is filled last.
 const LAST_RANK: i32 = 6;
+
+/// Most elements that the packages on a board draw, counting them for each part. A real board has tens of thousands.
+const MOST_ELEMENTS: usize = 1_000_000;
 
 /// What a drawing belongs to and where it is.
 #[derive(Debug, Clone, Copy, Default)]
@@ -46,6 +50,8 @@ pub(super) struct Builder<'a> {
     pub layers: Layers,
     pub rules: Rules,
     pub nets: NetInterner,
+    /// How much the packages of the parts may still draw.
+    pub budget: Budget,
     /// The lines of the board outline and of cut-outs.
     pub edges: Vec<Edge>,
     /// What the texts of the drawing can refer to.
@@ -69,6 +75,7 @@ impl<'a> Builder<'a> {
             board,
             layers,
             rules,
+            budget: Budget::of(MOST_ELEMENTS),
             edges: Vec::new(),
             drawing,
             kind,

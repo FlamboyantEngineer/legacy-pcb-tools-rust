@@ -5,7 +5,7 @@ use super::super::data::{
     special_kind,
 };
 use super::cursor::{Fields, Lines, font, starts_with_numbers, upright};
-use super::items::{pieces, text_items, text_place};
+use super::items::{piece_kind, pieces, text_items, text_place};
 
 /// All decals of a section.
 pub(super) fn decals(lines: &mut Lines<'_>) -> Vec<Decal> {
@@ -58,7 +58,10 @@ pub(super) fn pin_text(fields: &mut Fields<'_>) -> PinText {
 pub(super) fn font_lines(lines: &mut Lines<'_>, looks: [&mut PinText; 2]) {
     for look in looks {
         let is_font = |line: &str| {
-            !line.trim().is_empty() && !starts_with_numbers(line, 2) && !is_piece(line)
+            !line.trim().is_empty()
+                && !starts_with_numbers(line, 2)
+                && piece_kind(line).is_none()
+                && !is_terminal(line)
         };
         if let Some(line) = lines.next_if(is_font) {
             look.font = font(line);
@@ -66,9 +69,9 @@ pub(super) fn font_lines(lines: &mut Lines<'_>, looks: [&mut PinText; 2]) {
     }
 }
 
-fn is_piece(line: &str) -> bool {
-    let first = line.split_whitespace().next();
-    matches!(first, Some("OPEN" | "CLOSED" | "CIRCLE" | "COPCLS"))
+fn is_terminal(line: &str) -> bool {
+    line.strip_prefix('T')
+        .is_some_and(|rest| starts_with_numbers(rest, 4))
 }
 
 /// Label places with the attribute names below them.
@@ -92,10 +95,6 @@ fn terminals(lines: &mut Lines<'_>, count: usize) -> Vec<Terminal> {
     let mut terminals = Vec::new();
     while terminals.len() < count {
         while lines.next_if(|line| line.trim().is_empty()).is_some() {}
-        let is_terminal = |line: &str| {
-            line.strip_prefix('T')
-                .is_some_and(|rest| starts_with_numbers(rest, 4))
-        };
         let Some(line) = lines.next_if(is_terminal) else {
             break;
         };

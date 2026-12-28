@@ -65,7 +65,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Node, Error> {
         drawing.children.extend(match record.kind {
             Some(Kind::Board) => Some(board::board(record, &trailer)),
             Some(Kind::Schematic) => Some(schematic::schematic(record, &trailer)),
-            Some(Kind::Library) => Some(library::library(record)),
+            Some(Kind::Library) => Some(library::library(record, library::name_of(record))),
             _ => None,
         });
     }

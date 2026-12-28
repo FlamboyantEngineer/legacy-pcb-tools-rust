@@ -41,6 +41,13 @@ impl<'a> Lines<'a> {
         Some(line)
     }
 
+    /// Takes the next line, whatever it is: what a text says can look like the start of a section.
+    pub fn content(&mut self) -> Option<&'a str> {
+        let line = *self.lines.get(self.at)?;
+        self.at += 1;
+        Some(line)
+    }
+
     /// Takes the next line of this section that is not empty.
     pub fn next_filled(&mut self) -> Option<&'a str> {
         loop {

@@ -210,6 +210,25 @@ fn padstacks_give_the_copper_and_the_hole() {
 }
 
 #[test]
+fn a_hole_without_a_land_keeps_its_mask_opening() {
+    // LG-ALLEGRO-3.4
+    for release in RELEASES {
+        let (mut drawing, open) = (plain(release), ROUND);
+        let (g, h) = (drawing.g(), drawing.h());
+        let stack = drawing.padstack("HOLE", 40, &[None; 3], Some(open));
+        let pin = drawing.add(0x0D, [0; 3], 10 + g + h, &[(6 + h, stack)]);
+        let place = drawing.add(0x2D, [0; 3], 16 + 2 * g, &[]);
+        let words = [(6 + g, place), (8 + g, pin)];
+        drawing.add(0x32, [0; 3], 19 + 2 * g, &words);
+        let board = board(&drawing);
+        let hole = &board.pads[0];
+        assert_eq!(hole.kind, PadKind::NonPlated, "{release}");
+        assert_eq!(hole.size.width, 40 * NM_PER_MIL);
+        assert_eq!(hole.mask_margin, Some(5 * NM_PER_MIL), "{release}");
+    }
+}
+
+#[test]
 fn a_pad_with_changes_has_the_copper_of_its_padstack() {
     // LG-ALLEGRO-3.5
     let mut drawing = plain(190);
@@ -331,6 +350,7 @@ fn the_definition_of_a_footprint_is_not_on_the_board() {
     drawing.via(footprint, [0, 0], stack);
     drawing.track(TOP, footprint, &[[0, 0], [100, 0]], 8);
     drawing.shape(TOP, footprint, true, &ring([0, 0], [100, 100]), &[]);
+    drawing.shape((0x15, 0), footprint, false, &ring([0, 0], [100, 100]), &[]);
     drawing.figure(PRINT, footprint, &[[0, 0], [100, 0]], 8);
     let board = board(&drawing);
     let copper = (board.vias.len(), board.tracks.len(), board.zones.len());
@@ -356,6 +376,53 @@ fn pairs_have_the_positive_net_first() {
         assert_eq!(pair.name, "USB", "{release}");
         assert_eq!(board.nets[pair.positive].name, "USB_DP");
         assert_eq!(board.nets[pair.negative].name, "USB_DN");
+    }
+}
+
+#[test]
+fn a_net_of_a_pair_without_a_sign_is_the_other_one() {
+    // LG-ALLEGRO-5.2
+    for (first, second, positive) in [
+        ("CLK_N", "CLK", "CLK"),
+        ("CLK", "CLK_N", "CLK"),
+        ("D-", "D", "D"),
+        ("RX_N_R", "RX_R", "RX_R"),
+        ("TX", "TX_P", "TX_P"),
+        ("RX_N1", "RX_P1", "RX_P1"),
+        ("A", "B", "A"),
+    ] {
+        let mut drawing = plain(174);
+        let nets = [first, second].map(|name| drawing.net(name).0);
+        drawing.table(3, "PAIR", &nets);
+        let board = board(&drawing);
+        let pair = &board.diff_pairs[0];
+        assert_eq!(board.nets[pair.positive].name, positive, "{first} {second}");
+    }
+}
+
+#[test]
+fn copper_is_on_a_net_with_spaces_around_its_name() {
+    // LG-ALLEGRO-5.1
+    let mut drawing = plain(174);
+    let (_, assignment) = drawing.net("RESET ");
+    drawing.track(TOP, assignment, &[[0, 0], [100, 0]], 8);
+    let board = board(&drawing);
+    assert!(board.tracks[0].net.is_some());
+    assert_eq!(board.tracks[0].net, net(&board, "RESET"));
+}
+
+#[test]
+fn a_cutout_is_never_the_edge() {
+    // LG-ALLEGRO-6.1
+    for edge in [(1, 0xFD), (4, 0xFD)] {
+        let mut drawing = Drawing::new(174, BOARD);
+        drawing.copper(&[("TOP", 0), ("BOTTOM", 0)]);
+        drawing.figure(CUTOUT, 0, &ring([500, 500], [600, 600]), 0);
+        assert_eq!(codes(&open(&drawing)), ["allegro.pcb.no-outline"]);
+        drawing.figure(edge, 0, &ring([0, 0], [2000, 1000]), 0);
+        let found = board(&drawing);
+        assert_eq!(found.outlines[0].bbox().max, mil(2000, 1000), "{edge:?}");
+        assert_eq!(found.cutouts[0].bbox().min, mil(500, 500), "{edge:?}");
     }
 }
 
@@ -463,6 +530,35 @@ fn the_films_say_what_is_on_the_silkscreen() {
             expected.map(|code| line(code).unwrap()),
             "{films:?}"
         );
+    }
+}
+
+#[test]
+fn one_film_can_print_both_sides() {
+    // LG-ALLEGRO-2.2
+    let bottom = (9, 0xF6);
+    let shared = (7, 0xFD);
+    for films in [
+        vec![vec![PRINT, bottom, DESIGNATOR, shared]],
+        // The film of one side alone is the better one.
+        vec![vec![PRINT, bottom], vec![PRINT, DESIGNATOR, shared]],
+    ] {
+        let mut drawing = plain(166);
+        for film in &films {
+            drawing.film(film);
+        }
+        for (y, code) in (1..).zip([PRINT, DESIGNATOR, shared, bottom]) {
+            drawing.figure(code, 0, &[[0, y], [100, y]], 8);
+        }
+        let board = board(&drawing);
+        let mut printed = Vec::new();
+        for graphic in &board.graphics {
+            if let Layer::Silkscreen(side) = graphic.layer {
+                printed.push(side);
+            }
+        }
+        let expected = [Side::Top, Side::Top, Side::Top, Side::Bottom];
+        assert_eq!(printed, expected, "{films:?}");
     }
 }
 

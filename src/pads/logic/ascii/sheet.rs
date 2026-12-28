@@ -135,12 +135,13 @@ fn reference(line: &str) -> Reference {
 }
 
 /// `@@@D0 x y`.
-pub(super) fn dots(lines: &mut Lines<'_>) -> Vec<Point> {
+pub(super) fn dots(lines: &mut Lines<'_>) -> Vec<(String, Point)> {
     let mut dots = Vec::new();
     while let Some(line) = lines.next_filled() {
         let mut fields = Fields::new(line);
-        if fields.word().starts_with("@@@D") && starts_with_numbers(fields.rest(), 2) {
-            dots.push(fields.point());
+        let id = fields.word();
+        if id.starts_with("@@@D") && starts_with_numbers(fields.rest(), 2) {
+            dots.push((id.to_owned(), fields.point()));
         }
     }
     dots

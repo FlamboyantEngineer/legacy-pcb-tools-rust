@@ -81,7 +81,7 @@ PDF files of their projects.
 - **LG-CAPTURE-2.2** Each device of a package is a unit with its own pin numbers. A pin whose number is empty is called
   by its name, as in the netlists of the program.
 - **LG-CAPTURE-2.4** A design can hold packages of one name from several libraries, with other pin numbers. A part has
-  that of its own library.
+  that of its own library, or if this lacks the unit, the one whose number of pins is the closest.
 - **LG-CAPTURE-2.3** A pin without a length points inwards from the nearest side, the left and right ones first.
 
 ### 3 Drawings
@@ -95,13 +95,15 @@ PDF files of their projects.
 
 ### 4 Pages and nets
 
-- **LG-CAPTURE-4.1** A placed part has its designator, value, unit, properties and shown texts.
+- **LG-CAPTURE-4.1** A placed part has its designator, value, unit, properties and shown texts. The names of properties
+  are the same in upper and lower case.
 - **LG-CAPTURE-4.2** A wire with an alias, a supply, a port or a connector is on the net of that name.
 - **LG-CAPTURE-4.3** A net without a name has the name that the program gives it in netlists.
 - **LG-CAPTURE-4.4** The derived nets are those of the netlist of the program. Junctions, which the file lacks, follow
   from the net number of each wire.
-- **LG-CAPTURE-4.5** A bus gives names to its lines.
+- **LG-CAPTURE-4.5** A bus gives names to its lines. They are written as the bus is: `DATA0` is a line of `Data[7..0]`.
 - **LG-CAPTURE-4.6** A name that is written in several ways is one net. It is told once and written in one way.
+  This includes the names of hidden supply pins.
 - **LG-CAPTURE-4.7** Bus ranges are written with two dots. As in Konium Designer's Capture importer, the ranges
   `[7:0]`, `[7-0]` and `[7..0]` agree before names are compared, including on ports, connectors and supplies.
   Reversing the order of the two numbers changes the range.
@@ -109,6 +111,7 @@ PDF files of their projects.
   told.
 - **LG-CAPTURE-4.9** A folder with several pages behind a block gets a sheet that joins them: a box for each page.
 - **LG-CAPTURE-4.10** Parts of a folder that is used several times have the designator of each use.
+  The model has one value and one set of properties for a part, those of the first use. Others are told.
 - **LG-CAPTURE-4.11** A bus that counts against a port joins it line by line.
 
 ### 5 Title blocks and borders
@@ -120,7 +123,10 @@ PDF files of their projects.
 ### 6 Damaged files
 
 - **LG-CAPTURE-6.1** No bytes make the reader panic or run without end.
-- **LG-CAPTURE-6.2** An item that cannot be read is told, and the rest of the page stays.
+- **LG-CAPTURE-6.2** An item that cannot be read is told, and the rest of the page stays. The same goes for the
+  records of a package or symbol.
+- **LG-CAPTURE-6.3** Every placed item has a copy of its symbol. All copies together take at most 256 MiB, and what is
+  left out is told.
 
 ## Diagnostics
 
@@ -137,6 +143,8 @@ PDF files of their projects.
 | `orcad.sch.letter-case` | Names differ only in letter case |
 | `orcad.sch.picture` | A picture cannot be shown |
 | `orcad.sch.too-many-uses` | The hierarchy has more uses than the model takes |
+| `orcad.sch.use-values` | Parts have other values or properties where their page is used again |
+| `orcad.sch.too-much-drawn` | See 6.3 |
 | `orcad.lib.symbol` | A symbol or package could not be read |
 | `orcad.lib.no-symbol` | A part of a library has no symbol |
 | `orcad.lib.convert` | The second drawing of a part is left out |

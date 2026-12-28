@@ -12,18 +12,19 @@ What the boards (`.asc`, `.pcb`) and decal libraries (`.d`) of PADS Layout becom
 - **1.3** The first line names the unit: `BASIC` (1/38100 mil), `MILS`, `METRIC` or `INCHES`. A decal has its own unit letter, `I` or `M`, except in a file in basic units. A file with another unit is an error.
 - **1.4** No bytes stop the reader or make it take memory that the file does not justify. Coordinates end at 3 m. A text file that ends early gives what is there. A binary board needs its end, where the layers are.
 - **1.5** A line without a known meaning gives `pads.pcb.unknown-line` with the line.
+- **1.6** The name of a section has a star at both ends, and only capitals between them. What a text says is never the name of a section, even when it looks like one.
 
 ## LG-PPCB-2 Layers
 
 - **2.1** Layers 1 to `MAXIMUMLAYER` are copper from the top down.
-- **2.2** A copper layer names the silkscreen, paste, mask and assembly layers that belong to it. Where it does not, the name of a layer says its side (`top`, `bottom`, …), and without a name the usual number does: 21 and 28 mask, 23 and 22 paste, 26 and 29 silkscreen, 27 and 30 assembly (each top, then bottom), 24 drill. 100 is added when the board can have more than 30 copper layers. All others are `Mechanical`. Level 0 is all layers.
+- **2.2** A copper layer names the silkscreen, paste, mask and assembly layers that belong to it. Where it does not, the name of a layer says its side (`top`, `bottom`, …), and without a name the usual number does: 21 and 28 mask, 23 and 22 paste, 26 and 29 silkscreen, 27 and 30 assembly (each top, then bottom), 24 drill. A layer of the type `DRILL` is the drill layer under any name. 100 is added when the board can have more than 30 copper layers. All others are `Mechanical`. Level 0 is all layers. The table is `LAYER DATA`, or `LAYER` with the unit of its lengths, such as `LAYER MILS`.
 - **2.3** The copper thickness, the material below each copper layer and its dielectric constant make the stackup. Without them the thickness is the usual one, with `pads.pcb.no-thickness`.
 - **2.4** A plane of the type `CAM` is a negative. The file does not have its copper: `pads.pcb.plane`.
 
 ## LG-PPCB-3 Drawings
 
 - **3.1** `BOARD` lines are put together to outlines and cut-outs. None or open ones give `pads.pcb.no-outline` and `pads.pcb.open-outline`.
-- **3.2** An arc is written at the corner where it begins: the start angle and the sweep in tenths of a degree, and the box around the whole circle. A circle is the two ends of a diameter.
+- **3.2** An arc is written at the corner where it begins: the start angle and the sweep in tenths of a degree, and the box around the whole circle. A circle is the two ends of a diameter. An arc of 360 degrees is a circle, and so are two half circles that go on around one centre. Half circles with two centres are an S.
 - **3.3** `COPPER` is filled copper with its net. A cut-out in it is a hole; one that is in no copper keeps poured copper out.
 - **3.4** A keep-out lists what it keeps out: `P` parts, `R` tracks, `C` pours, `V` vias, and `H` heights, `T` test points and `A` accordions, which the model has no place for (`pads.pcb.keepout-kind`).
 - **3.5** `UP` and `DOWN` name where the anchor is, so `DOWN` is a text above its anchor. Capital letters are 0.75 of the height in the file, or 0.62 with an outline font.
@@ -39,11 +40,11 @@ What the boards (`.asc`, `.pcb`) and decal libraries (`.d`) of PADS Layout becom
 - **4.7** Copper of a decal that names a terminal is part of the copper of that pad. Level 0 is the mounted side, -1 the far side and -2 the inner layers.
 - **4.8** Labels show an attribute, its name or both. `Ref.Des.` is the designator. Drawings and the reference on layer 0 or an outer copper layer are silkscreen, other labels there are fabrication. `ORTHO` and `ANGLED` keep a label from being upside down.
 - **4.9** The value is the attribute `Value`, or else the part type. `Geometry.Height` is the height. A reused circuit is the property `Reuse`.
-- **4.10** Rows on the layers of mask and paste give the size of the opening. A via is covered unless it has such a row.
+- **4.10** Rows on the layers of mask and paste give the size of the opening. A via is covered unless it has such a row. A pin whose copper is drawn in the decal and not in its stack is open on the side of that copper.
 
 ## LG-PPCB-5 Nets
 
-- **5.1** `part.pin` words connect pins. `C{1-9}` stands for a run of names.
+- **5.1** `part.pin` words connect pins. `C{1-9}` stands for a run of names. One word stands for 1025 pins at most, and all runs of a file for a million: `pads.pcb.too-many-pins`.
 - **5.2** A route is a list of corners. Layer and width are those of the piece that follows. Layer 0 is not routed, and 65 (31 in older files) marks the end. Routes to several pins repeat the pieces that they share, also in another block of the same net; each is kept once.
 - **5.3** A corner with `CW` or `CCW` is the centre of an arc between its neighbours.
 - **5.4** A via has the land of each layer and the span of its two drill layers. Lands that are not round are drawn round: `pads.pcb.via-shape`.
@@ -53,8 +54,8 @@ What the boards (`.asc`, `.pcb`) and decal libraries (`.d`) of PADS Layout becom
 
 ## LG-PPCB-6 Pours
 
-- **6.1** `POUROUT` is a zone. `HATOUT` is what was filled in it.
-- **6.2** All these outlines are the middle of a pen, so a fill is half a pen larger and a `VOIDOUT` half a pen smaller. A `VOIDOUT` is a hole in the fill that it names.
+- **6.1** `POUROUT` is a zone. `HATOUT` is what was filled in it, which can be several areas. A `CUTOUT` in it is a hole.
+- **6.2** All these outlines are the middle of a pen, so a fill is half a pen larger and a `VOIDOUT` half a pen smaller. A `VOIDOUT` is a hole in the fill that it names, in the smallest of its areas that is around the hole.
 - **6.3** `PADTHERM` and `VIATHERM` are the spokes to a pad or via.
 - **6.4** A pour without a fill gives `pads.pcb.pour-not-filled`. One whose lines leave gaps is drawn solid, with `pads.pcb.hatched-pour`.
 

@@ -839,3 +839,135 @@ fn huge_numbers_are_held_back() {
     assert!(board.components.len() < 2000);
     assert!(board.graphics.iter().all(|g| g.stroke.width <= 3_000 * MM));
 }
+
+// LG-PPCB-2.2
+#[test]
+fn the_table_of_the_layers_can_name_its_unit() {
+    let table = LAYERS.replace("LAYER DATA", "LAYER MILS");
+    let table = table.replace("COPPER_THICKNESS 0.035", "COPPER_THICKNESS 2");
+    let board = board(3, &table);
+    assert!(board.layers.iter().any(|l| l.name == "Legend"));
+    assert_eq!(board.stackup[0].thickness, 50_800);
+}
+
+// LG-PPCB-2.2
+#[test]
+fn a_named_drill_layer_is_the_drill_layer() {
+    let table = LAYERS.replace(
+        "LAYER 26\n",
+        "LAYER 24\n{\nLAYER_NAME Drill Drawing\nLAYER_TYPE DRILL\n}\nLAYER 26\n",
+    );
+    let board = board(3, &table);
+    let layer = board.layers.iter().find(|l| l.name == "Drill Drawing");
+    assert_eq!(layer.map(|l| l.layer), Some(Layer::Drill));
+}
+
+// LG-PPCB-1.6
+#[test]
+fn a_text_can_look_like_a_section() {
+    let texts = "*TEXT* FREE TEXT\n1 1 0 26 1 0.1 N\nRegular <Romansim Stroke Font>\n*CONNECT SHIELD TO GND*\n\
+                 2 1 0 26 1 0.1 N\nRegular <Romansim Stroke Font>\n*NET*\n3 1 0 26 1 0.1 N\n\
+                 Regular <Romansim Stroke Font>\nDefault\n";
+    let design = design(2, &format!("{texts}{EDGE}"));
+    let board = design.board.as_ref().expect("a board");
+    let shown: Vec<&str> = board.texts.iter().map(|t| t.text.text.as_str()).collect();
+    assert_eq!(shown, ["*CONNECT SHIELD TO GND*", "*NET*", "Default"]);
+    assert_eq!(board.outlines.len(), 1);
+}
+
+// LG-PPCB-1.2
+#[test]
+fn a_version_that_is_a_year_has_no_fonts() {
+    let file = "!PADS-POWERPCB-V2005.0-METRIC! D\n*PCB* GENERAL\nMAXIMUMLAYER 2\n*TEXT* FREE TEXT\n\
+                1 1 0 26 1 0.1 N\nDefault settings\n2 1 0 26 1 0.1 N\nSecond\n*END*\n";
+    let design = read_any("a.asc", file.as_bytes()).expect("a board");
+    let texts = design.board.expect("a board").texts;
+    let shown: Vec<&str> = texts.iter().map(|t| t.text.text.as_str()).collect();
+    assert_eq!(shown, ["Default settings", "Second"]);
+}
+
+// LG-PPCB-3.2
+#[test]
+fn arcs_that_meet_are_no_circle_unless_they_go_around() {
+    let board = board(
+        2,
+        "*LINES* LINES ITEMS\nART LINES 0 0 3 0\nOPEN 3 0.2 1 26\n0 0 1800 -1800 0 -1 2 1\n2 0 1800 1800 2 -1 4 1\n4 0\n\
+         OPEN 2 0.2 1 26\n9 0 0 3600 7 -1 9 1\n9 0\nOPEN 3 0.2 1 26\n9 5 0 1800 7 4 9 6\n7 5 1800 1800 7 4 9 6\n9 5\n",
+    );
+    let shapes: Vec<&Shape> = board.graphics.iter().map(|g| &g.shape).collect();
+    let circle = |y: f64| Shape::Circle {
+        center: mm(8.0, y),
+        radius: MM,
+    };
+    assert_eq!(shapes.len(), 4);
+    assert!(
+        shapes[..2]
+            .iter()
+            .all(|s| matches!(s, Shape::Arc { radius: MM, .. }))
+    );
+    assert_eq!(shapes[2..], [&circle(0.0), &circle(5.0)]);
+}
+
+// LG-PPCB-4.10
+#[test]
+fn copper_drawn_for_a_pin_is_open() {
+    let decal = "DUO M 0 0 1 1 1 0 0\nCOPCLS 5 0 0 0 0\n1 0\n5 0\n5 1\n1 1\n1 0\nT1 0 1 0 1\nPAD 0 3\n-2 0 R\n-1 0 R\n0 0 R\n";
+    let pads = with_decal(2, decal, TOP_PART).pads;
+    assert_eq!(
+        (pads[0].mask, pads[0].paste),
+        ([true, false], [true, false])
+    );
+    let below = with_decal(2, decal, "U1 TYPE 10 20 0 U M 0 -1 0 -1 0").pads;
+    assert_eq!(
+        (below[0].mask, below[0].paste),
+        ([false, true], [false, true])
+    );
+}
+
+// LG-PPCB-1.4, LG-PPCB-5.1
+#[test]
+fn a_range_of_pins_has_a_limit() {
+    let nets = "*ROUTE*\n*SIGNAL* A 0 -2\nC{1-2}.{1-2}\n*SIGNAL* B 0 -2\nD{1-9999}.{1-9999}\n";
+    let design = design(2, nets);
+    let told = design
+        .diagnostics
+        .iter()
+        .find(|d| d.code == "pads.pcb.too-many-pins");
+    assert_eq!(
+        told.map(|d| d.items.as_slice()),
+        Some(&["D{1-9999}.{1-9999}".to_owned()][..])
+    );
+}
+
+// LG-PPCB-6.1, LG-PPCB-6.2
+#[test]
+fn a_hole_is_in_the_filled_area_around_it() {
+    let square = |[x0, y0, x1, y1]: [i32; 4]| {
+        format!("{x0} {y0}\n{x1} {y0}\n{x1} {y1}\n{x0} {y1}\n{x0} {y0}\n")
+    };
+    // Two areas in one fill, an island in the first of them, a cut-out in the second and a hole in each.
+    let pour = format!(
+        "*POUR* POUR ITEMS\nP1 POUROUT 0 0 1 0 P1 GND\nPOLY 5 0 0.2 1\n{}H1 HATOUT 0 0 4 0 P1 GND\n\
+         POLY 5 0 0.2 1\n{}POLY 5 0 0.2 1\n{}POLY 5 0 0.2 1\n{}CUTOUT 5 0 0.2 1\n{}\
+         V1 VOIDOUT 0 0 1 0 H1 GND\nPOLY 5 0 0.2 1\n{}V2 VOIDOUT 0 0 1 0 H1 GND\nPOLY 5 0 0.2 1\n{}",
+        square([0, 0, 60, 20]),
+        square([0, 0, 20, 20]),
+        square([30, 0, 50, 20]),
+        square([6, 6, 14, 14]),
+        square([32, 2, 36, 6]),
+        square([8, 8, 10, 10]),
+        square([40, 2, 44, 6]),
+    );
+    let board = board(2, &pour);
+    let holes: Vec<Vec<Point>> = board.zones[0]
+        .fill
+        .iter()
+        .map(|f| f.holes.iter().map(|h| h.bbox().min).collect())
+        .collect();
+    let expected = [
+        vec![],
+        vec![mm(32.1, 2.1), mm(40.1, 2.1)],
+        vec![mm(8.1, 8.1)],
+    ];
+    assert_eq!(holes, expected);
+}

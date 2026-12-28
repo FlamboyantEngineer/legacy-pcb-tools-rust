@@ -2,12 +2,15 @@
 
 use std::collections::{HashMap, HashSet};
 
-use ecad_model::{Coord, Point};
+use ecad_model::{Coord, Diagnostic, Point};
 
 use super::lines::{Lines, Unit, integer, number, words};
-use super::parts::range;
+use super::parts::{MOST_IN_RANGE, range};
 use crate::notes::Notes;
 use crate::pads::layout::model::{Jumper, Net, Segment, Via};
+
+/// The most pins that all the ranges of a file may stand for. A large board has some ten thousand pins.
+const MOST_PINS: usize = 1_000_000;
 
 /// A corner of a route.
 #[derive(Debug, Clone)]
@@ -22,12 +25,25 @@ struct Corner<'a> {
 }
 
 /// Collects the nets of the sections that name them.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct Nets {
     list: Vec<Net>,
     /// What each net has, because a net can be in several blocks.
     seen: Vec<Seen>,
     by_name: HashMap<String, usize>,
+    /// How many pins ranges may still stand for.
+    left: usize,
+}
+
+impl Default for Nets {
+    fn default() -> Self {
+        Self {
+            list: Vec::new(),
+            seen: Vec::new(),
+            by_name: HashMap::new(),
+            left: MOST_PINS,
+        }
+    }
 }
 
 impl Nets {
@@ -52,6 +68,7 @@ impl Nets {
             unit,
             copper,
             seen: Seen::default(),
+            left: self.left,
         };
         let mut current = None;
         while let Some(line) = lines.take() {
@@ -61,13 +78,14 @@ impl Nets {
                 current = row.get(1).map(|name| self.net(name));
                 self.change(&mut reader.seen, current);
             } else if let Some(net) = current.and_then(|at| self.list.get_mut(at)) {
-                reader.pins(&row, net);
+                reader.pins(&row, net, notes);
                 reader.route(lines, net, notes);
             } else {
                 notes.add(super::skipped(), line.trim());
             }
         }
         self.change(&mut reader.seen, current);
+        self.left = reader.left;
     }
 
     /// Takes what a net has, or puts it back.
@@ -98,11 +116,12 @@ struct Reader {
     unit: Unit,
     copper: i32,
     seen: Seen,
+    left: usize,
 }
 
 impl Reader {
     /// Reads `part.pin` words. Words after a reuse mark are its names.
-    fn pins(&mut self, row: &[&str], net: &mut Net) {
+    fn pins(&mut self, row: &[&str], net: &mut Net, notes: &mut Notes) {
         let mut words = row.iter();
         while let Some(word) = words.next() {
             if *word == ".REUSE." {
@@ -112,12 +131,26 @@ impl Reader {
             let Some((part, pin)) = word.rsplit_once('.') else {
                 continue;
             };
-            for pin in range(pin) {
-                for part in range(part) {
-                    let pin = (part, pin.clone());
-                    if self.seen.pins.insert(pin.clone()) {
-                        net.pins.push(pin);
-                    }
+            let (parts, pins) = (range(part), range(pin));
+            let mut count = parts.len().saturating_mul(pins.len());
+            if count > 1 {
+                let most = self.left.min(MOST_IN_RANGE as usize + 1);
+                if count > most {
+                    let note = Diagnostic::warning(
+                        "pads.pcb.too-many-pins",
+                        "A range names more pins than a net can have. The rest of them was left out.",
+                    );
+                    notes.add(note, *word);
+                    count = most;
+                }
+                self.left -= count;
+            }
+            let pins = pins
+                .iter()
+                .flat_map(|pin| parts.iter().map(move |part| (part.clone(), pin.clone())));
+            for pin in pins.take(count) {
+                if self.seen.pins.insert(pin.clone()) {
+                    net.pins.push(pin);
                 }
             }
         }

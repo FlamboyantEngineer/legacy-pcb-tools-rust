@@ -109,12 +109,14 @@ impl Wiring {
         let mut moved = false;
         for _ in 0..ROUNDS {
             let index = Index::of(&self.wires);
-            let moves = self.moves(&index);
+            let (moves, is_stuck) = self.moves(&index);
             if index.is_exhausted() {
                 return Settled::Touching;
             }
             if moves.is_empty() {
-                return if moved {
+                return if is_stuck {
+                    Settled::Touching
+                } else if moved {
                     Settled::Moved
                 } else {
                     Settled::Apart
@@ -144,8 +146,9 @@ impl Wiring {
         contacts.chain(self.wires.iter().flat_map(ends))
     }
 
-    /// The points that touch another net, and where they go.
-    fn moves(&self, index: &Index<'_>) -> HashMap<(NetId, Point), Point> {
+    /// The points that touch another net and where they go, and whether some have no free place around them.
+    fn moves(&self, index: &Index<'_>) -> (HashMap<(NetId, Point), Point>, bool) {
+        let mut is_stuck = false;
         let mut owners: HashMap<Point, NetId> = HashMap::new();
         for (net, p) in self.points() {
             owners.entry(p).or_insert(net);
@@ -166,6 +169,7 @@ impl Wiring {
             }
             let steps = ASIDE.iter().map(|&(x, y)| p + Point::new(x, y));
             let Some(to) = steps.into_iter().find(|&to| free(to, &owners)) else {
+                is_stuck = true;
                 continue;
             };
             if owners.get(&p) == Some(&net) {
@@ -174,7 +178,7 @@ impl Wiring {
             owners.insert(to, net);
             moves.insert((net, p), to);
         }
-        moves
+        (moves, is_stuck)
     }
 
     /// A point of each piece of a net that no label names. A piece is what touches. Labels alone are no piece.
@@ -334,6 +338,16 @@ mod tests {
         assert_eq!(wiring.wires[0], wire(0, (0, 0), (100, 0)));
         assert_eq!(wiring.wires[1].ends[0], Point::new(50, 1));
         assert_eq!(wiring.settle(), Settled::Apart);
+    }
+
+    #[test]
+    fn a_pin_without_a_free_place_is_told() {
+        // LG-ESCH-5.4
+        let mut wiring = Wiring {
+            wires: (-3..=3).map(|y| wire(0, (-9, y), (9, y))).collect(),
+            contacts: vec![contact(1, (0, 0), Item::Pin(0, 0))],
+        };
+        assert_eq!(wiring.settle(), Settled::Touching);
     }
 
     #[test]

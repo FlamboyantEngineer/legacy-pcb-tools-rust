@@ -91,9 +91,12 @@ comparing schematics with the `<signal>` elements of their boards, and drawings 
 
 - **LG-ESCH-7.1** Each module instance has sheets of its own, also inside another module.
 - **LG-ESCH-7.2** Nets go through ports and have the names that they have on the board.
-- **LG-ESCH-7.3** Parts have the path or the offset of their instance.
+- **LG-ESCH-7.3** Parts have the path or the offset of their instance. In an instance without an offset that is inside
+  one with an offset they have the whole path, and offsets inside offsets add up, so that no two parts have one name. No
+  sample of these was at hand. A name without a number at its end has the path too.
 - **LG-ESCH-7.4** An instance is a sheet symbol with its ports on its edges, turned like the instance.
 - **LG-ESCH-7.5** A module that is missing or contains itself is shown without its sheets.
+  So is one beyond the limits, as a single box.
 
 ### 8 Variants and libraries
 
@@ -101,12 +104,13 @@ comparing schematics with the `<signal>` elements of their boards, and drawings 
   value.
 - **LG-ESCH-8.2** A library gives one symbol for each device set, with its gates as units, and one more for each other way
   that its packages connect the pins. Packages with the same pads are alternative footprints. A symbol that no device set
-  uses stands alone.
+  uses stands alone. Texts of a gate after the first one have no place in the model and are told.
 
 ### 9 Damaged files
 
-- **LG-ESCH-9.1** Module instances make 2,000 sheets at most.
+- **LG-ESCH-9.1** Module instances make 2,000 sheets at most, together with those of the schematic.
 - **LG-ESCH-9.2** Symbols and modules make 4,000,000 elements at most, counting them each time that they are used.
+  The corners of polygons, the zones of frames and the ports of modules count too.
 - **LG-ESCH-9.3** No input panics.
 
 ## Diagnostics
@@ -116,8 +120,9 @@ comparing schematics with the `<signal>` elements of their boards, and drawings 
 | `eagle.sch.implied-power` | Pins are on a net that does not list them, by their name. Information. |
 | `eagle.sch.missing-symbol` | A part is not shown, for its library does not have it. |
 | `eagle.sch.lost-connection` | A net lists a pin or port that is not on its sheet or that another net has. |
-| `eagle.sch.nets-touch` | Nets still touch after moving points aside, or the sheet is too large to tell. |
+| `eagle.sch.nets-touch` | Nets still touch after moving points aside, a point has no free place around it, or the sheet is too large to tell. |
 | `eagle.sch.drawing-left-out` | Dimensions, splines and holes are not shown, in symbols of libraries neither. |
+| `eagle.lib.gate-texts` | See LG-ESCH-8.2. Information. |
 | `eagle.sch.missing-module`, `eagle.sch.module-in-itself` | See LG-ESCH-7.5. |
 | `eagle.sch.too-many-modules`, `eagle.sch.too-large`, `eagle.lib.too-large` | See LG-ESCH-9.1 and LG-ESCH-9.2. |
 

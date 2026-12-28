@@ -62,12 +62,15 @@ read a file into the types of `data.rs`, and `map/` turns those into the model. 
 - **LG-PSCH-1.3** Text is read in the code page that the header names: 1250, 1251 or 1252. Another is read as 1252 and
   told. A UTF-8 header (CP65001) is also recognised. An explicit legacy code page takes precedence even when the
   bytes would make a valid UTF-8 string.
-- **LG-PSCH-1.4** A section that is not known, or a missing end mark, is told and does not stop the reader.
+- **LG-PSCH-1.4** A section that is not known, or a missing end mark, is told and does not stop the reader. What a text
+  says is never a section, even when it is `*DNP*`.
 - **LG-PSCH-1.5** Damaged files and absurd numbers neither panic nor use more time or memory than the file explains.
+  Items of a binary file that many others name again and again have a limit, with a note.
 
 ### 2 Sheets
 
 - **LG-PSCH-2.1** Each sheet has its name, the paper and the title fields with its number. An unknown paper is told.
+  Names can have spaces and numbers in them: the parent is the sheet whose number and name the line gives.
 - **LG-PSCH-2.2** A text for a title field shows the value, or nothing when it has none.
 - **LG-PSCH-2.3** Lines, polygons, circles and arcs keep their width and dash style.
 - **LG-PSCH-2.4** Sheets below others are shown beside them, with a note that names the parent.
@@ -96,15 +99,17 @@ read a file into the types of `data.rs`, and `map/` turns those into the model. 
 - **LG-PSCH-5.1** The nets that follow from wires and names are those that the file states.
 - **LG-PSCH-5.2** Supplies and off-page references are labels with their own drawing that name the net.
 - **LG-PSCH-5.3** A bus has its width, its name and its members.
-- **LG-PSCH-5.4** A net name right above its wire is a label on it, else a text. One at a missing pin is told.
+- **LG-PSCH-5.4** A net name right above its wire is a label on it, else a text. It can stand
+  beside a tie dot too. One at a missing pin or dot is told.
 - **LG-PSCH-5.5** Tie dots are junctions.
 - **LG-PSCH-5.6** A wire end up to 5 mil from the pin that it names is moved to it. A larger gap is told and stays open.
 
 ### 6 Libraries
 
-- **LG-PSCH-6.1** A decal that no part type of the file uses is a symbol.
+- **LG-PSCH-6.1** A decal that no part type of the file uses is a symbol. One without lines for its fonts, as
+  before version 2005, can start with any piece or with a terminal.
 - **LG-PSCH-6.2** A part type is a symbol with its gates as units, its footprints and attributes, also in the form
-  before version 6. A gate whose decal is in another file has its pins on a plain box, with a note.
+  before version 6. Each pin of a connector is a unit with the decal for its type. A gate whose decal is in another file has its pins on a plain box, with a note.
 
 ### 7 Binary files
 
@@ -122,8 +127,8 @@ read a file into the types of `data.rs`, and `map/` turns those into the model. 
 | `pads.sch.instances` | error | The sheets could not be listed |
 | `pads.sch.other-decal` | info | Another decal is shown than the part names |
 | `pads.sch.missing-decal` | warning | A symbol without its drawing |
-| `pads.sch.too-large` | warning | More drawings than can be shown |
-| `pads.sch.loose-name` | warning | A net name at a pin that is not there |
+| `pads.sch.too-large` | warning | More drawings than can be shown, or items that are named too often |
+| `pads.sch.loose-name` | warning | A net name at a pin or tie dot that is not there |
 | `pads.sch.loose-wire` | warning | A wire that misses its pin |
 | `pads.sch.object`, `pads.sch.object-kind` | warning, info | A damaged embedded object, or one that is no picture |
 | `pads.lib.missing-decal` | info | A part type whose decal is in another file |

@@ -12,11 +12,11 @@ mod texts;
 mod turn;
 mod values;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use ecad_model::board::Board;
-use ecad_model::geometry::{Coord, Shape};
-use ecad_model::outline::{DEFAULT_TOLERANCE, assemble};
+use ecad_model::geometry::{Coord, PathSegment, Point, Shape};
+use ecad_model::outline::{DEFAULT_TOLERANCE, Outlines, assemble};
 
 use super::Node;
 use crate::notes::Notes;
@@ -74,24 +74,31 @@ const LEAST_SLOT: Coord = 400_000;
 /// Joins the lines of the layer Dimension. Wide ones that are no part of the outline are milled slots.
 fn outline(builder: &mut Builder<'_>) {
     let edges = std::mem::take(&mut builder.edges);
-    let is_slot =
+    let is_wide =
         |edge: &Edge| edge.width >= LEAST_SLOT && matches!(edge.shape, Shape::Line { .. });
-    let shapes = |wanted: &dyn Fn(&Edge) -> bool| {
-        let wanted = edges.iter().filter(|e| wanted(e));
-        assemble(
-            &wanted.map(|e| e.shape.clone()).collect::<Vec<_>>(),
-            DEFAULT_TOLERANCE,
-        )
+    let join = |is_slot: &dyn Fn(&Edge) -> bool| {
+        let edges = edges.iter().filter(|e| !is_slot(e));
+        let shapes: Vec<_> = edges.map(|e| e.shape.clone()).collect();
+        assemble(&shapes, DEFAULT_TOLERANCE)
     };
-    let mut joined = shapes(&|_| true);
+    let mut joined = join(&|_| false);
     if joined.open_segments > 0 {
-        let narrow = shapes(&|e| !is_slot(e));
-        if !narrow.outlines.is_empty() && narrow.open_segments < joined.open_segments {
-            joined = narrow;
-            edges
-                .iter()
-                .filter(|e| is_slot(e))
-                .for_each(|e| builder.slot(e));
+        // The edge itself can be a wide line. Where a slot meets the edge, though, the two cannot be told apart by what
+        // closes.
+        let corners = Corners::of(&joined);
+        let alone = |e: &Edge| is_wide(e) && !corners.have(e);
+        let (some, all) = (join(&alone), join(&is_wide));
+        let without_all = all.open_segments < some.open_segments && area(&all) > 0.99 * area(&some);
+        let (found, is_slot): (_, &dyn Fn(&Edge) -> bool) = if without_all {
+            (all, &is_wide)
+        } else {
+            (some, &alone)
+        };
+        if !found.outlines.is_empty() && found.open_segments < joined.open_segments {
+            joined = found;
+            for edge in edges.iter().filter(|e| is_slot(e)) {
+                builder.slot(edge);
+            }
         }
     }
     if joined.open_segments > 0 {
@@ -112,7 +119,46 @@ fn outline(builder: &mut Builder<'_>) {
     builder.board.cutouts = joined.cutouts;
 }
 
-fn finish(builder: Builder<'_>) -> Board {
+fn area(found: &Outlines) -> f64 {
+    let areas = found.outlines.iter().map(|o| o.signed_area().abs());
+    areas.sum()
+}
+
+/// The corners of closed lines, by the square of the size of the tolerance that they are in.
+struct Corners(HashSet<Point>);
+
+impl Corners {
+    fn of(found: &Outlines) -> Self {
+        let contours = found.outlines.iter().chain(&found.cutouts);
+        let corners = contours.flat_map(|c| c.segments.iter().map(PathSegment::end));
+        Self(corners.map(Self::square).collect())
+    }
+
+    fn square(p: Point) -> Point {
+        let of = |v: Coord| v.div_euclid(DEFAULT_TOLERANCE.max(1));
+        Point::new(of(p.x), of(p.y))
+    }
+
+    /// Whether both ends of a line are such corners.
+    fn have(&self, edge: &Edge) -> bool {
+        let is_corner = |p: Point| {
+            let Point { x, y } = Self::square(p);
+            let mut around =
+                (x - 1..=x + 1).flat_map(|x| (y - 1..=y + 1).map(move |y| Point::new(x, y)));
+            around.any(|square| self.0.contains(&square))
+        };
+        matches!(edge.shape, Shape::Line { start, end } if is_corner(start) && is_corner(end))
+    }
+}
+
+fn finish(mut builder: Builder<'_>) -> Board {
+    if builder.budget.is_spent() {
+        builder.warn(
+            "too-large",
+            "The packages of the parts make too much to draw. Some parts are shown without theirs.",
+            "",
+        );
+    }
     let mut board = builder.board;
     stackup::stack_up(&mut board, &builder.layers, &builder.rules);
     board.copper_layer_count = u8::try_from(builder.layers.copper().len()).unwrap_or(2);

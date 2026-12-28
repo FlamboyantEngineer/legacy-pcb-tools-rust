@@ -34,7 +34,7 @@ fn text_item(lines: &mut Lines<'_>) -> Option<TextItem> {
     let (place, flag) = text_place(lines.next()?);
     Some(TextItem {
         place,
-        text: lines.next()?.to_owned(),
+        text: lines.content()?.to_owned(),
         field: flag & 1 != 0,
     })
 }
@@ -120,7 +120,7 @@ fn line_style(fields: &mut Fields<'_>) -> i64 {
     }
 }
 
-fn piece_kind(line: &str) -> Option<PieceKind> {
+pub(super) fn piece_kind(line: &str) -> Option<PieceKind> {
     match line.split_whitespace().next()? {
         "OPEN" | "COPOPN" => Some(PieceKind::Open),
         "CLOSED" => Some(PieceKind::Closed),
