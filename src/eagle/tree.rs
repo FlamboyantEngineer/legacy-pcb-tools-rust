@@ -89,12 +89,8 @@ pub(super) fn document(source: &str) -> Result<roxmltree::Document<'_>, Error> {
         allow_dtd: true,
         ..roxmltree::ParsingOptions::default()
     };
-    let document = roxmltree::Document::parse_with_options(source, options)
-        .map_err(|e| Error::damaged(format!("the XML of the EAGLE file, {e}")))?;
-    if !document.root_element().has_tag_name("eagle") {
-        return Err(Error::UnknownFormat);
-    }
-    Ok(document)
+    roxmltree::Document::parse_with_options(source, options)
+        .map_err(|e| Error::damaged(format!("the XML of the EAGLE file, {e}")))
 }
 
 /// Reads the XML.

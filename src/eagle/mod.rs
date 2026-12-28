@@ -25,6 +25,9 @@ pub(crate) fn identify(bytes: &[u8]) -> Option<FileKind> {
     let source = crate::text::decode(bytes);
     let document = tree::document(&source).ok()?;
     let root = document.root_element();
+    if !root.has_tag_name("eagle") {
+        return None;
+    }
     let drawing = root.children().find(|n| n.has_tag_name("drawing"))?;
     drawing.children().find_map(|n| match n.tag_name().name() {
         "board" => Some(FileKind::EagleBoard),
@@ -41,6 +44,9 @@ pub(crate) fn read(file_name: &str, bytes: &[u8]) -> Result<Design, Error> {
     } else {
         tree::parse(bytes)?
     };
+    if root.name != "eagle" {
+        return Err(Error::UnknownFormat);
+    }
     let drawing = root
         .child("drawing")
         .ok_or_else(|| Error::damaged("the EAGLE file has no drawing"))?;
