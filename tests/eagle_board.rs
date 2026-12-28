@@ -205,6 +205,26 @@ fn a_smashed_part_has_its_texts_where_it_says() {
 }
 
 #[test]
+fn drawing_and_part_placeholders_ignore_ascii_case() {
+    // LG-EPCB-6.1
+    let xml = format!(
+        r#"<eagle><drawing><board><plain>{EDGE}
+        <text x="1" y="1" size="1" layer="21">&gt;drawing_name</text>
+        <text x="1" y="2" size="1" layer="21">&gt;rev</text></plain>
+        <attributes><attribute name="Rev" value="A1"/></attributes>
+        <libraries>{PACKAGE}</libraries><elements>
+        <element name="U1" value="10k" library="parts" package="DUO">
+        <attribute name="Mpn" value="ABC-1"/></element></elements>
+        </board></drawing></eagle>"#
+    );
+    let design = read_any("folder/amp.rev.brd", xml.as_bytes()).unwrap();
+    let board = design.board.unwrap();
+    let shown: Vec<_> = board.texts.iter().map(|t| t.text.text.as_str()).collect();
+    assert_eq!(shown, ["amp.rev", "A1", "U1", "10k", "ABC-1"]);
+    assert_eq!(board.components[0].properties["Mpn"], "ABC-1");
+}
+
+#[test]
 fn a_text_stays_readable() {
     // LG-EPCB-6.3, LG-EPCB-6.4
     let plain = r#"
@@ -624,7 +644,10 @@ fn only_the_kind_inside_the_drawing_counts() {
     assert_eq!(identify("x.sch", library), Some(FileKind::EagleLibrary));
     let foreign = b"<other><eagle><drawing><board/></drawing></eagle></other>";
     assert_eq!(identify("x.brd", foreign), None);
-    assert_eq!(read_any("x.brd", foreign).unwrap_err(), Error::UnknownFormat);
+    assert_eq!(
+        read_any("x.brd", foreign).unwrap_err(),
+        Error::UnknownFormat
+    );
     let prologue = " ".repeat(5000);
     let board = format!("<!--{prologue}--><eagle><drawing><board/></drawing></eagle>");
     assert_eq!(identify("x", board.as_bytes()), Some(FileKind::EagleBoard));

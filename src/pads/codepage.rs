@@ -19,7 +19,10 @@ pub(super) fn text(bytes: &[u8], code: &str, notes: &mut Notes) -> String {
     let bytes = text::start(bytes);
     let header = String::from_utf8_lossy(bytes.get(..256).unwrap_or(bytes));
     let word = header.trim_start_matches(['!', '*']);
-    let word = word.split(['!', '*', '\r', '\n']).next().unwrap_or_default();
+    let word = word
+        .split(['!', '*', '\r', '\n'])
+        .next()
+        .unwrap_or_default();
     let page = word
         .split('-')
         .find_map(|v| v.strip_prefix("CP")?.parse().ok());

@@ -43,7 +43,10 @@ impl Spelling {
     /// The name as the model gets it.
     pub fn of(&self, name: &str) -> String {
         let name = with_range(name);
-        self.first.get(&name.to_uppercase()).cloned().unwrap_or(name)
+        self.first
+            .get(&name.to_uppercase())
+            .cloned()
+            .unwrap_or(name)
     }
 }
 

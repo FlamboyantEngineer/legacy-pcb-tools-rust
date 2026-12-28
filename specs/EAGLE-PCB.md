@@ -63,6 +63,7 @@ What the elements of a `.brd` file and the packages of a `.lbr` file become in t
 ## LG-EPCB-6 Texts
 
 - **6.1** Placeholders such as `>NAME` and `>VALUE` show the values of the part, then the attributes of the part, those of the drawing, and `>DRAWING_NAME` the name of the file. One without a value is left out with a note.
+  Attribute references ignore ASCII letter case. The drawing name excludes the folders and file extension.
 - **6.2** A smashed part has its texts where its attributes say, in the way that `display` says.
 - **6.3** A text that would be upside down is turned half around, about its own middle, unless it has spin. For the bottom this counts as seen from below.
 - **6.4** The vector font is drawn with lines, whose width is `ratio` percent of the size. The size includes that width. The other two fonts are Arial and Courier New.

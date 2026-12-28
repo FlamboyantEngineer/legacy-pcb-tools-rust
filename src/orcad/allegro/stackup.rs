@@ -147,7 +147,14 @@ mod tests {
     #[test]
     fn layer_units_can_touch_the_number() {
         // LG-ALLEGRO-2.5
-        for text in ["35um", "35 µm", "0.035mm", "3.5e-5", "3.5e-5 m", "35 MICRONS"] {
+        for text in [
+            "35um",
+            "35 µm",
+            "0.035mm",
+            "3.5e-5",
+            "3.5e-5 m",
+            "35 MICRONS",
+        ] {
             assert_eq!(thickness(text), 35_000, "{text}");
         }
         assert_eq!(thickness("1.4mil"), 35_560);

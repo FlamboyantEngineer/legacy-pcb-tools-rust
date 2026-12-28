@@ -38,9 +38,7 @@ pub(super) fn board(file_name: &str, drawing: &Node, board: &Node, notes: &mut N
     let layers = Layers::new(drawing, &rules.setup, used);
     let of_drawing = attributes(board.list("attributes"));
     let texts = Drawing {
-        name: file_name
-            .rsplit_once('.')
-            .map_or(file_name, |(name, _)| name),
+        name: stem(file_name),
         attributes: &of_drawing,
         only_vector_font: only_vector_font(drawing),
     };
