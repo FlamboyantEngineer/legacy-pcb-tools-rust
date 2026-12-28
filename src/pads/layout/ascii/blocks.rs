@@ -90,7 +90,11 @@ pub(super) fn misc(lines: &mut Lines<'_>, unit: Unit, layout: &mut Layout) {
 
 fn section(blocks: &[Block<'_>], unit: Unit, layout: &mut Layout) {
     for block in blocks {
-        if after(block.line, "LAYER DATA").is_some() {
+        // The table of the layers is `LAYER DATA`, or `LAYER` with the unit of its lengths.
+        let table = after(block.line, "LAYER");
+        let own = table.and_then(Unit::named);
+        if table == Some("DATA") || own.is_some() {
+            let unit = own.unwrap_or(unit);
             for layer in &block.inside {
                 layout.layers.extend(layer_row(layer, unit));
             }

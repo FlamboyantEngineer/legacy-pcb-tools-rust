@@ -8,6 +8,7 @@ use ecad_model::schematic::{Field, FieldRole, Pin, PinDecoration, PinElectrical,
 use super::drawing::{Extent, Spot};
 use super::lettering::{self, Purpose, with_bars};
 use super::library::Library;
+use super::nets::Spelling;
 use super::page::{Part, PlacedPin};
 use super::place::{self, Paper, Placement, UNIT};
 use super::stream::{Properties, find};
@@ -109,6 +110,19 @@ fn inward(symbol: &Symbol, at: Spot) -> Spot {
     nearest.map_or(Spot::new(1, 0), |(_, step)| step)
 }
 
+/// Whether a pin is not drawn and joins the net of its name.
+fn is_hidden(pin: &SymbolPin) -> bool {
+    pin.outer == pin.inner && pin.shape & SUPPLY != 0
+}
+
+/// The names of the nets that hidden pins of a part join.
+pub(super) fn hidden_supplies<'a>(cache: &'a Cache, part: &Part) -> impl Iterator<Item = &'a str> {
+    let pins = symbol_of(cache, part).map_or(&[][..], |(symbol, _)| &symbol.pins);
+    let hidden = pins.iter().filter(|pin| is_hidden(pin));
+    let names = hidden.map(|pin| pin.name.as_str());
+    names.filter(|name| !name.eq_ignore_ascii_case("NC"))
+}
+
 /// A pin of a symbol at its place. `number` is `None` for a pin without one.
 fn pin(
     context: Context<'_>,
@@ -131,7 +145,7 @@ fn pin(
             .point(placement.spot(target))
             .angle_from(outer)
     };
-    let is_hidden = length == 0 && source.shape & SUPPLY != 0;
+    let is_hidden = is_hidden(source);
     let is_placeholder = source.name.starts_with("$PIN");
     Pin {
         number: number.unwrap_or_default(),
@@ -191,16 +205,12 @@ pub(super) fn body(
     } else {
         source.color
     };
-    let drawn = place::draw(
-        context.library,
-        context.paper,
-        placement,
-        &source.primitives,
-        color,
-    );
+    let drawn = place::draw(context, placement, &source.primitives, color);
     let mut slots = Vec::new();
     let mut pins = Vec::new();
-    for from in &source.pins {
+    let cost = source.pins.len().saturating_mul(size_of::<Pin>());
+    let is_affordable = context.cache.budget.spend(cost);
+    for from in source.pins.iter().filter(|_| is_affordable) {
         let number = match device.map(|d| d.numbers.get(from.slot)) {
             // The unit does not have this pin of the shared symbol.
             Some(Some(None)) => continue,
@@ -256,16 +266,15 @@ pub(super) fn symbol_of<'a>(cache: &'a Cache, part: &Part) -> Option<(&'a Symbol
 }
 
 /// The package of a part. Several libraries can have one of its name, with other pin numbers: that of the part's own
-/// library comes first.
+/// library comes first, unless it does not have the unit.
 fn package_of<'a>(cache: &'a Cache, part: &Part) -> Option<&'a Package> {
     let pins = part.pins.len();
     let packages = cache.packages(&part.package).iter();
     packages.min_by_key(|package| {
         let device = package.devices.get(part.unit);
-        let unlike = device.map_or(usize::MAX, |d| {
-            d.numbers.iter().flatten().count().abs_diff(pins)
-        });
-        (unlike, !package.library.eq_ignore_ascii_case(&part.library))
+        let unlike = device.map(|d| d.numbers.iter().flatten().count().abs_diff(pins));
+        let is_other = !package.library.eq_ignore_ascii_case(&part.library);
+        (unlike.is_none(), is_other, unlike)
     })
 }
 
@@ -286,6 +295,15 @@ fn properties(own: &Properties, inherited: [&Properties; 2]) -> BTreeMap<String,
     all
 }
 
+/// The property of this name. The program does not tell upper and lower case apart in it.
+pub(super) fn property<'a>(all: &'a BTreeMap<String, String>, name: &str) -> Option<&'a String> {
+    all.get(name).or_else(|| {
+        let mut all = all.iter();
+        let found = all.find(|(key, _)| key.eq_ignore_ascii_case(name));
+        found.map(|(_, value)| value)
+    })
+}
+
 /// Joins the library and the name of a symbol.
 pub(super) fn library_name(library: &str, name: &str) -> String {
     match stem(library) {
@@ -295,7 +313,8 @@ pub(super) fn library_name(library: &str, name: &str) -> String {
 }
 
 /// A placed part as a symbol. Its symbol can be missing from the file, which leaves its pins and texts.
-pub(super) fn placed(context: Context<'_>, part: &Part) -> Body {
+/// `spelling` has the names of the nets that hidden pins join.
+pub(super) fn placed(context: Context<'_>, part: &Part, spelling: &Spelling) -> Body {
     let package = package_of(context.cache, part);
     let device = package.and_then(|p| p.devices.get(part.unit));
     let none = Properties::new();
@@ -303,7 +322,17 @@ pub(super) fn placed(context: Context<'_>, part: &Part) -> Body {
     let mut body = match found {
         Some((symbol, placement)) => {
             let mut body = body(context, &placement, symbol, device, u32::from(part.color));
-            let inherited = [&symbol.properties, package.map_or(&none, |p| &p.properties)];
+            let mut inherited = [&symbol.properties, package.map_or(&none, |p| &p.properties)];
+            let texts = inherited.into_iter().flatten();
+            let cost = texts
+                .map(|(name, value)| name.len() + value.len() + 64)
+                .sum();
+            if !context.cache.budget.spend(cost) {
+                inherited = [&none; 2];
+            }
+            for pin in body.symbol.pins.iter_mut().filter(|pin| pin.hidden) {
+                pin.name = spelling.of(&pin.name);
+            }
             body.symbol.properties = properties(&part.properties, inherited);
             body
         }
@@ -325,7 +354,7 @@ pub(super) fn placed(context: Context<'_>, part: &Part) -> Body {
     symbol.uid = Some(part.id.to_string());
     symbol.unit = u32::try_from(part.unit).unwrap_or(0).saturating_add(1);
     symbol.unit_count = package.map_or(0, |p| u32::try_from(p.devices.len()).unwrap_or(0));
-    let footprint = symbol.properties.get("PCB Footprint").cloned();
+    let footprint = property(&symbol.properties, "PCB Footprint").cloned();
     let footprint = footprint.or_else(|| package.map(|p| p.footprint.clone()));
     symbol.footprint = footprint.filter(|f| !f.trim().is_empty());
     fields(context, part, symbol);
@@ -361,12 +390,7 @@ fn fields(context: Context<'_>, part: &Part, symbol: &mut SchSymbol) {
         if name.eq_ignore_ascii_case("Value") {
             return Some(part.value.clone());
         }
-        let exact = symbol.properties.get(name);
-        let own = exact.or_else(|| {
-            let mut all = symbol.properties.iter();
-            all.find(|(key, _)| key.eq_ignore_ascii_case(name))
-                .map(|(_, value)| value)
-        });
+        let own = property(&symbol.properties, name);
         own.cloned().or_else(|| match role(name) {
             FieldRole::Footprint => symbol.footprint.clone(),
             _ => None,
@@ -412,15 +436,99 @@ pub(super) fn with_kept(mut fields: Vec<Field>, symbol: &SchSymbol) -> Vec<Field
 
 #[cfg(test)]
 mod tests {
+    use ecad_model::schematic::SchSymbol;
+
+    use super::super::drawing::{Figure, Inside, Primitive, Spot};
+    use super::super::library::Library;
+    use super::super::nets::Spelling;
     use super::super::page::PlacedPin;
-    use super::super::symbols::{Cache, Device, Package};
-    use super::{Part, number_or_name, package_of};
+    use super::super::place::Paper;
+    use super::super::symbols::{Cache, Device, Package, Symbol, SymbolPin};
+    use super::{Context, Part, SUPPLY, hidden_supplies, number_or_name, package_of, placed};
 
     #[test]
     fn a_pin_with_an_empty_number_has_its_name() {
         // LG-CAPTURE-2.2
         assert_eq!(number_or_name("", "7"), "7");
         assert_eq!(number_or_name("A1", "VCC"), "A1");
+    }
+
+    /// A design with one symbol and the parts of it.
+    fn placed_with(cache: &Cache, part: &Part, spelling: &Spelling) -> SchSymbol {
+        let library = Library::default();
+        let context = Context {
+            library: &library,
+            cache,
+            paper: Paper::default(),
+        };
+        placed(context, part, spelling).symbol
+    }
+
+    #[test]
+    fn a_hidden_pin_is_on_the_net_whatever_the_letter_case() {
+        // LG-CAPTURE-4.6
+        let mut cache = Cache::default();
+        let pin = |name: &str, shape| SymbolPin {
+            name: name.to_owned(),
+            shape,
+            electrical: 7,
+            ..SymbolPin::default()
+        };
+        cache.add_symbol(Symbol {
+            name: "GATE".to_owned(),
+            pins: vec![pin("Vcc", SUPPLY), pin("In", 0), pin("NC", SUPPLY)],
+            ..Symbol::default()
+        });
+        let part = Part {
+            symbol: "GATE".to_owned(),
+            ..Part::default()
+        };
+        assert_eq!(hidden_supplies(&cache, &part).collect::<Vec<_>>(), ["Vcc"]);
+        let mut spelling = Spelling::default();
+        spelling.add("VCC");
+        spelling.add("IN");
+        let pins = placed_with(&cache, &part, &spelling).pins;
+        let names: Vec<_> = pins.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["VCC", "In", "NC"]);
+    }
+
+    #[test]
+    fn copies_of_a_symbol_end_at_the_limit() {
+        // LG-CAPTURE-6.3
+        let mut cache = Cache::default();
+        cache.add_symbol(Symbol {
+            name: "LOGO".to_owned(),
+            primitives: vec![Primitive {
+                figure: Figure::Polyline(vec![Spot::default(); 1 << 20]),
+                line_style: 0,
+                line_width: 0,
+                inside: Inside::Empty,
+            }],
+            ..Symbol::default()
+        });
+        let part = Part {
+            symbol: "LOGO".to_owned(),
+            ..Part::default()
+        };
+        let drawn = || {
+            placed_with(&cache, &part, &Spelling::default())
+                .graphics
+                .len()
+        };
+        let counts: Vec<_> = (0..6).map(|_| drawn()).collect();
+        assert_eq!(counts, [1, 1, 1, 0, 0, 0]);
+        assert!(cache.budget.is_spent());
+    }
+
+    #[test]
+    fn a_footprint_is_found_in_any_letter_case() {
+        // LG-CAPTURE-4.1
+        let part = Part {
+            properties: vec![("PCB FOOTPRINT".to_owned(), "R0402".to_owned())],
+            ..Part::default()
+        };
+        let symbol = placed_with(&Cache::default(), &part, &Spelling::default());
+        assert_eq!(symbol.footprint.as_deref(), Some("R0402"));
     }
 
     #[test]
@@ -449,5 +557,34 @@ mod tests {
         };
         assert_eq!(first_number("new.olb").as_deref(), Some("1"));
         assert_eq!(first_number("OLD.OLB").as_deref(), Some("2"));
+
+        // Its own library goes before the number of pins, which the page can lack.
+        let part = |unit| Part {
+            package: "INDUCTOR".to_owned(),
+            library: "OWN.OLB".to_owned(),
+            pins: vec![PlacedPin::default(); 2],
+            unit,
+            ..Part::default()
+        };
+        cache.add_package(Package {
+            name: "INDUCTOR".to_owned(),
+            library: "OWN.OLB".to_owned(),
+            devices: vec![Device {
+                numbers: vec![Some("A".to_owned()); 3],
+                ..Device::default()
+            }],
+            ..Package::default()
+        });
+        let library = |unit| package_of(&cache, &part(unit)).map(|p| p.library.as_str());
+        assert_eq!(library(0), Some("OWN.OLB"));
+        // One without the unit does not.
+        cache.add_package(Package {
+            name: "INDUCTOR".to_owned(),
+            library: "TWO.OLB".to_owned(),
+            devices: vec![Device::default(); 2],
+            ..Package::default()
+        });
+        let library = |unit| package_of(&cache, &part(unit)).map(|p| p.library.as_str());
+        assert_eq!(library(1), Some("TWO.OLB"));
     }
 }

@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use super::drawing::{self, Extent, Primitive, Spot};
+use super::place::Budget;
 use super::stream::{Frame, Properties, Reader};
 
 const PART_CELL: u8 = 6;
@@ -104,6 +105,8 @@ pub(super) struct Cell {
 pub(super) struct Cache {
     symbols: HashMap<String, Vec<Symbol>>,
     packages: HashMap<String, Vec<Package>>,
+    /// What is left for copies of the symbols on the pages.
+    pub budget: Budget,
 }
 
 impl Cache {

@@ -153,7 +153,9 @@ impl Reader<'_> {
         let mut found = Boundaries::default();
         for block in shapes {
             let layer = self.layers.copper_of(block.layer());
-            let Some(layer) = layer.filter(|_| block.layer().class == BOUNDARY) else {
+            let owner = self.owner(block.word(3));
+            let is_boundary = block.layer().class == BOUNDARY && owner != Owner::Definition;
+            let Some(layer) = layer.filter(|_| is_boundary) else {
                 continue;
             };
             let Some(polygon) = self.db.polygon(block) else {
@@ -174,6 +176,7 @@ impl Reader<'_> {
             self.board.zones.push(Zone {
                 net,
                 holes: polygon.holes,
+                component: owner.part(),
                 ..Zone::new(layer, polygon.outline)
             });
         }

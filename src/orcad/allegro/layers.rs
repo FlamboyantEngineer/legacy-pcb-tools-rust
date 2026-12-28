@@ -165,21 +165,52 @@ impl Layers {
         if copper.is_empty() {
             copper = ["TOP", "BOTTOM"].map(str::to_owned).into();
         }
-        Self {
+        let mut layers = Self {
             copper,
             added,
             connected_only: db.connected_only_layers(ETCH),
-            silkscreen: [Side::Top, Side::Bottom]
-                .into_iter()
-                .flat_map(|side| {
-                    silkscreen(db, side)
-                        .into_iter()
-                        .map(move |code| (code, side))
-                })
-                .collect(),
+            silkscreen: HashMap::new(),
             mechanical: BTreeMap::new(),
             used: BTreeMap::new(),
+        };
+        let films = films(db);
+        for side in [Side::Top, Side::Bottom] {
+            for code in layers.printed(&films, side) {
+                layers.silkscreen.entry(code).or_insert(side);
+            }
         }
+        layers
+    }
+
+    /// The classes and subclasses that are printed on one side: those of its silkscreen film, or the usual ones when
+    /// the design has no such film.
+    fn printed(&self, films: &[BTreeSet<LayerCode>], side: Side) -> BTreeSet<LayerCode> {
+        let prints = |film: &BTreeSet<LayerCode>, side| {
+            let (package, automatic) = silkscreen_codes(side);
+            film.contains(&package) || film.contains(&automatic)
+        };
+        let has_both =
+            |film: &BTreeSet<LayerCode>| prints(film, side) && prints(film, side.flipped());
+        // A drawing for the assembly may show the silkscreen too. The film itself has the fewest layers.
+        let found = films.iter().filter(|film| prints(film, side));
+        let film = found.min_by_key(|film| (has_both(film), film.len()));
+        let mut codes = film.cloned().unwrap_or_else(|| usual_silkscreen(side));
+        // One film for both sides says by the names which side is which. The top has what names none.
+        if film.is_some_and(has_both) {
+            codes.retain(|code| {
+                let name = self.subclass_name(*code);
+                match side {
+                    Side::Top => !name.contains("BOT"),
+                    Side::Bottom => name.contains("BOT"),
+                }
+            });
+        }
+        // The frame around the film and the board edge are not printed.
+        codes.retain(|code| {
+            let edge = [OUTLINE, CUTOUT, DESIGN_OUTLINE].contains(&code.subclass);
+            code.class != DRAWING_FORMAT && !(code.class == BOARD_GEOMETRY && edge)
+        });
+        codes
     }
 
     pub fn copper_count(&self) -> u8 {
@@ -339,30 +370,24 @@ fn technical_by_name(name: &str) -> Option<Layer> {
     })
 }
 
-/// The classes and subclasses that are printed on one side: those of its silkscreen film, or the usual ones when the
-/// design has no such film.
-fn silkscreen(db: &Database<'_>, side: Side) -> BTreeSet<LayerCode> {
-    let code = |class, top: u8, bottom: u8| {
-        LayerCode::new(class, if side == Side::Top { top } else { bottom })
+/// The silkscreen of the packages on a side, and what the program makes of all of it.
+fn silkscreen_codes(side: Side) -> (LayerCode, LayerCode) {
+    let [package, automatic] = match side {
+        Side::Top => [0xF7, 0xF4],
+        Side::Bottom => [0xF6, 0xF3],
     };
-    let package = code(PACKAGE_GEOMETRY, 0xF7, 0xF6);
-    let automatic = code(MANUFACTURING, 0xF4, 0xF3);
-    let usual = [
-        package,
-        code(BOARD_GEOMETRY, 0xF1, 0xF0),
-        code(DESIGNATOR, 0xFB, 0xFA),
-    ];
-    let prints = |film: &BTreeSet<LayerCode>| film.contains(&package) || film.contains(&automatic);
-    // A drawing for the assembly may show the silkscreen too. The film itself has the fewest layers.
-    let films = films(db).into_iter().filter(prints);
-    let film = films.min_by_key(BTreeSet::len);
-    let mut film = film.unwrap_or_else(|| usual.into());
-    // The frame around the film and the board edge are not printed.
-    film.retain(|code| {
-        let edge = [OUTLINE, CUTOUT, DESIGN_OUTLINE].contains(&code.subclass);
-        code.class != DRAWING_FORMAT && !(code.class == BOARD_GEOMETRY && edge)
-    });
-    film
+    let package = LayerCode::new(PACKAGE_GEOMETRY, package);
+    (package, LayerCode::new(MANUFACTURING, automatic))
+}
+
+fn usual_silkscreen(side: Side) -> BTreeSet<LayerCode> {
+    let [board, designator] = match side {
+        Side::Top => [0xF1, 0xFB],
+        Side::Bottom => [0xF0, 0xFA],
+    };
+    let board = LayerCode::new(BOARD_GEOMETRY, board);
+    let designator = LayerCode::new(DESIGNATOR, designator);
+    [silkscreen_codes(side).0, board, designator].into()
 }
 
 /// The classes and subclasses of every film without copper.

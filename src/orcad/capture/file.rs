@@ -70,7 +70,10 @@ pub(super) fn read(bytes: &[u8], notes: &mut Notes) -> Result<Source, Error> {
         let mut r = Reader::new(&data, &strings, dialect);
         match symbols::read_package(&mut r, &mut source.cache) {
             Some(package) => source.packages.push(package),
-            None => note_cache(notes, name),
+            None => r.skipped += 1,
+        }
+        if r.skipped > 0 {
+            note_cache(notes, name);
         }
     }
     for path in &paths {
@@ -79,12 +82,14 @@ pub(super) fn read(bytes: &[u8], notes: &mut Notes) -> Result<Source, Error> {
             continue;
         };
         let data = file.stream(path).unwrap_or_default();
-        match symbols::read_symbol(&mut Reader::new(&data, &strings, dialect)) {
-            Some(symbol) => {
-                source.cache.add_symbol(symbol.clone());
-                source.symbols.push(symbol);
-            }
-            None => note_cache(notes, name),
+        let mut r = Reader::new(&data, &strings, dialect);
+        let symbol = symbols::read_symbol(&mut r);
+        if symbol.is_none() || r.skipped > 0 {
+            note_cache(notes, name);
+        }
+        if let Some(symbol) = symbol {
+            source.cache.add_symbol(symbol.clone());
+            source.symbols.push(symbol);
         }
     }
     read_folders(&file, &paths, &strings, &mut source, notes);

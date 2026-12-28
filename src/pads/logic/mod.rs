@@ -12,9 +12,14 @@ use crate::Error;
 use crate::notes::Notes;
 use ascii::TextKind;
 
-/// Whether the bytes are a schematic or a library of symbols or part types.
+/// Whether the bytes are a library of symbols or part types.
+pub(crate) fn is_library(bytes: &[u8]) -> bool {
+    ascii::kind(bytes) == Some(TextKind::Library)
+}
+
+/// Whether the bytes are a schematic.
 pub(crate) fn is_logic(_file_name: &str, bytes: &[u8]) -> bool {
-    ascii::kind(bytes).is_some() || binary::version(bytes).is_some()
+    ascii::kind(bytes) == Some(TextKind::Schematic) || binary::version(bytes).is_some()
 }
 
 /// Reads the file.

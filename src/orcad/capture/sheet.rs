@@ -218,8 +218,7 @@ impl Maker<'_, '_> {
         } else {
             symbol.color
         };
-        let (library, paper) = (self.context.library, self.context.paper);
-        place::draw(library, paper, placement, &symbol.primitives, color)
+        place::draw(self.context, placement, &symbol.primitives, color)
     }
 
     /// A supply, a port, a connector or a title block with the drawing of its symbol.
@@ -396,7 +395,7 @@ impl Maker<'_, '_> {
             let note = Diagnostic::warning("orcad.sch.symbol-missing", text);
             self.notes.add(note, &part.reference);
         }
-        let body = part::placed(self.context, &part);
+        let body = part::placed(self.context, &part, self.position.spelling);
         self.lost_images(body.lost_images);
         let pins = body.symbol.pins.iter().zip(&body.slots);
         for (_, slot) in pins.filter(|(p, _)| p.electrical == PinElectrical::NoConnect) {

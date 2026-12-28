@@ -10,13 +10,13 @@ use ecad_model::schematic::{
 };
 use ecad_model::{Diagnostic, Point};
 
-use super::budget::Budget;
 use super::drawing::{Look, Pen, placed_text, stroke};
 use super::library::{Part, name};
 use super::scope::{Definition, Scope, part_key};
 use super::symbol::{Placed, Values, words};
 use super::values::{Place, Turn, is_yes, length, overlined, point};
 use super::wiring::{Contact, Item, NetId, NetWire, Settled, Wiring};
+use crate::eagle::budget::Budget;
 use crate::eagle::tree::Node;
 use crate::notes::Notes;
 

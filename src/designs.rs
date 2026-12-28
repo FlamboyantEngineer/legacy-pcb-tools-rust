@@ -35,19 +35,19 @@ impl FileKind {
         match self {
             Self::AllegroDrawing | Self::CaptureDesign => SourceFormat::OrCad,
             Self::EagleBoard | Self::EagleSchematic | Self::EagleLibrary => SourceFormat::Eagle,
-            Self::PadsLayout | Self::PadsLogic => SourceFormat::Pads,
+            Self::PadsLayout | Self::PadsLogic | Self::PadsLibrary => SourceFormat::Pads,
         }
     }
 
-    /// A board, a schematic or a library. Libraries of three programs differ from their designs in the name only.
+    /// A board, a schematic or a library. Those of OrCAD differ from its designs in the name only.
     fn role(self, path: &str) -> Role {
-        if matches!(extension(path).as_str(), "dra" | "olb" | "d" | "c" | "p") {
+        if matches!(extension(path).as_str(), "dra" | "olb") {
             return Role::Library;
         }
         match self {
             Self::AllegroDrawing | Self::EagleBoard | Self::PadsLayout => Role::Board,
             Self::CaptureDesign | Self::EagleSchematic | Self::PadsLogic => Role::Schematic,
-            Self::EagleLibrary => Role::Library,
+            Self::EagleLibrary | Self::PadsLibrary => Role::Library,
         }
     }
 }
@@ -113,6 +113,16 @@ pub fn may_be_design(path: &str, start: &[u8]) -> bool {
     }
 }
 
+/// What a file that cannot be read is likely to be, by a name that only these programs use.
+fn kind_by_name(path: &str) -> Option<FileKind> {
+    Some(match extension(path).as_str() {
+        "brd" | "dra" => FileKind::AllegroDrawing,
+        "dsn" | "olb" => FileKind::CaptureDesign,
+        "lbr" => FileKind::EagleLibrary,
+        _ => return None,
+    })
+}
+
 /// Finds the designs and libraries of OrCAD, EAGLE and PADS in a folder, an archive or an upload. `paths` are all its
 /// files, with `/` between folders; what is of another program is passed over, so other readers can look through the
 /// same list. [`open_design`] opens what was found.
@@ -127,6 +137,9 @@ pub fn may_be_design(path: &str, start: &[u8]) -> bool {
 /// Such a pair is a [`FoundKind::WithoutProject`] that goes by the path of its board. Every other board or schematic is a
 /// [`FoundKind::Document`], and a library stands for itself. Pairs come first, then the rest, each in the order of their
 /// paths.
+///
+/// A damaged design is found too, and [`open_design`] says what is wrong with it. So is a file that cannot be read, when
+/// its name is one that only these programs use.
 ///
 /// `files` is asked for every file whose name [`has_design_name`] knows. [`find_designs_with`] leaves the reading to the
 /// program.
@@ -148,7 +161,10 @@ pub fn may_be_design(path: &str, start: &[u8]) -> bool {
 /// ```
 pub fn find_designs<P: AsRef<str>>(paths: &[P], files: &mut dyn SourceFiles) -> Vec<FoundDesign> {
     find_designs_with(paths, |path| {
-        let bytes = files.read(path).ok().flatten()?;
+        let bytes = match files.read(path) {
+            Ok(bytes) => bytes?,
+            Err(_) => return kind_by_name(path),
+        };
         let start = bytes.get(..DESIGN_START).unwrap_or(&bytes);
         may_be_design(path, start)
             .then(|| identify(path, &bytes))

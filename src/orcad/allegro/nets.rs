@@ -180,10 +180,39 @@ impl Reader<'_> {
     /// The two nets of a pair, the positive one first. The file does not say which one that is, the names do.
     fn by_polarity(&self, a: NetId, b: NetId) -> [NetId; 2] {
         let name = |net: NetId| self.board.nets.get(net).map_or("", |n| n.name.as_str());
-        let mut signs = name(a).chars().rev().zip(name(b).chars().rev());
-        match signs.find(|(x, y)| x != y) {
-            Some(('N' | 'n' | '-' | 'C' | 'c' | 'M' | 'm', 'P' | 'p' | '+' | 'T' | 't')) => [b, a],
-            _ => [a, b],
-        }
+        let is_negative = |c: char| matches!(c, 'N' | 'n' | '-' | 'C' | 'c' | 'M' | 'm');
+        let is_positive = |c: char| matches!(c, 'P' | 'p' | '+' | 'T' | 't');
+        let swapped = match differing(name(a), name(b)) {
+            (Some(x), Some(y)) => is_negative(x) && is_positive(y),
+            // `CLK_N` and `CLK`: the one without a sign is the other one.
+            (Some(x), None) => is_negative(x),
+            (None, Some(y)) => is_positive(y),
+            (None, None) => false,
+        };
+        if swapped { [b, a] } else { [a, b] }
     }
+}
+
+/// The last characters in which two names differ. `None` for a name that has nothing where the other has a sign.
+fn differing(a: &str, b: &str) -> (Option<char>, Option<char>) {
+    let sign = |long: &str, short: &str| {
+        let ends = long.chars().zip(short.chars());
+        let same: usize = ends
+            .take_while(|(x, y)| x == y)
+            .map(|(x, _)| x.len_utf8())
+            .sum();
+        let (rest, after) = (long.get(same..)?, short.get(same..)?);
+        let more = rest.strip_suffix(after)?.trim_matches('_');
+        let mut signs = more.chars();
+        signs.next_back().filter(|_| signs.all(|c| c == '-'))
+    };
+    if let Some(sign) = sign(a, b).filter(|_| a.len() > b.len()) {
+        return (Some(sign), None);
+    }
+    if let Some(sign) = sign(b, a).filter(|_| b.len() > a.len()) {
+        return (None, Some(sign));
+    }
+    let ends = a.chars().rev().zip(b.chars().rev());
+    let last = ends.into_iter().find(|(x, y)| x != y);
+    (last.map(|(x, _)| x), last.map(|(_, y)| y))
 }

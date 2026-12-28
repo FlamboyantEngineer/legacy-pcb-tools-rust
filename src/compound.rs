@@ -23,6 +23,8 @@ struct Entry {
     child: u32,
     start: u32,
     len: u64,
+    /// Whether the content is in the small sectors.
+    is_small: bool,
 }
 
 /// An open compound file.
@@ -31,8 +33,6 @@ pub(crate) struct Compound<'a> {
     data: &'a [u8],
     sector: usize,
     small_sector: usize,
-    /// Streams shorter than this are in the small sectors.
-    cutoff: u64,
     fat: Vec<u32>,
     small_fat: Vec<u32>,
     small: Vec<u8>,
@@ -120,8 +120,9 @@ impl<'a> Compound<'a> {
             .filter_map(|bytes| entry(bytes))
             .collect();
         let root = directory.first().filter(|e| e.kind == ROOT)?;
-        let small_fat = words(&read(u32_at(data, 60)?)).collect();
+        let small_fat: Vec<u32> = words(&read(u32_at(data, 60)?)).collect();
         let small = read(root.start);
+        let cutoff = u64::from(u32_at(data, 56)?);
         let mut entries = Vec::new();
         let mut seen = HashSet::new();
         // Streams of a sound file do not share sectors, so together they are not longer than the file. Damaged
@@ -141,8 +142,17 @@ impl<'a> Compound<'a> {
             if entry.kind == STORAGE && depth < MAX_DEPTH {
                 open.push((format!("{path}/"), entry.child, depth + 1));
             }
-            entry.len = entry.len.min(room);
             if entry.kind == STREAM {
+                entry.is_small = entry.len < cutoff;
+                // A damaged length counts only as far as there are sectors, and leaves room for the other streams.
+                let (table, size) = if entry.is_small {
+                    (&small_fat, small_sector)
+                } else {
+                    (&fat, sector)
+                };
+                let wanted = usize::try_from(entry.len.min(room)).unwrap_or(usize::MAX);
+                let sectors = chain(table, entry.start, wanted / size).len();
+                entry.len = entry.len.min(room).min((sectors * size) as u64);
                 room -= entry.len;
             }
             entries.push((path, entry));
@@ -152,7 +162,6 @@ impl<'a> Compound<'a> {
             data,
             sector,
             small_sector,
-            cutoff: u64::from(u32_at(data, 56)?),
             fat,
             small_fat,
             small,
@@ -171,7 +180,7 @@ impl<'a> Compound<'a> {
         let mut found = self.entries.iter().filter(|(_, e)| e.kind == STREAM);
         let (_, entry) = found.find(|(p, _)| p.eq_ignore_ascii_case(path))?;
         let len = usize::try_from(entry.len).unwrap_or(usize::MAX);
-        let mut content = if entry.len < self.cutoff {
+        let mut content = if entry.is_small {
             let sectors = chain(&self.small_fat, entry.start, len / self.small_sector);
             gather(&self.small, self.small_sector, 0, &sectors)
         } else {
@@ -197,6 +206,7 @@ fn entry(data: &[u8]) -> Option<Entry> {
         start: u32_at(data, 116)?,
         // The high half may hold garbage in files with sectors of 512 bytes.
         len: u64::from(u32_at(data, 120)?),
+        is_small: false,
     })
 }
 
@@ -300,6 +310,22 @@ mod tests {
         data[link..link + 4].copy_from_slice(&4_u32.to_le_bytes());
         let file = Compound::open(&data).unwrap();
         assert_eq!(file.stream("Library").map(|s| s.len()), Some(2 * SECTOR));
+    }
+
+    #[test]
+    fn a_damaged_length_leaves_the_other_streams() {
+        // LG-CAPTURE-1.2
+        let rows = [
+            ("Root Entry", ROOT, NO_ENTRY, 1, 3, 128),
+            ("A", STREAM, 2, NO_ENTRY, 4, 0xFFFF_FFF0),
+            ("B", STREAM, NO_ENTRY, NO_ENTRY, 5, 4096),
+        ];
+        let sectors = [[7; SECTOR].as_slice(); 10];
+        let links = [END, END, 6, 7, 8, 9, 10, 11, 12, END];
+        let data = file(&rows, &sectors, &links);
+        let file = Compound::open(&data).unwrap();
+        assert_eq!(file.stream("A").map(|s| s.len()), Some(SECTOR));
+        assert_eq!(file.stream("B").map(|s| s.len()), Some(4096));
     }
 
     #[test]

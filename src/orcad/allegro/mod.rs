@@ -182,7 +182,7 @@ impl<'a> Reader<'a> {
 
     fn net_named_by(&self, net: u32) -> Option<NetId> {
         let net = self.db.get_kind(net, kind::NET)?;
-        self.nets.get(&self.db.string(net.word(3))?)
+        self.nets.get(self.db.string(net.word(3))?.trim())
     }
 }
 

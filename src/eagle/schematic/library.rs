@@ -2,14 +2,15 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use super::budget::Budget;
+use crate::eagle::budget::{Budget, size};
 use crate::eagle::tree::Node;
 
 /// One library: its symbols and its device sets by name.
 #[derive(Debug)]
 pub(super) struct Library<'a> {
     pub name: &'a str,
-    symbols: HashMap<&'a str, &'a Node>,
+    /// With the number of elements that each takes to draw.
+    symbols: HashMap<&'a str, (&'a Node, usize)>,
     pub device_sets: Vec<&'a Node>,
     by_name: HashMap<&'a str, &'a Node>,
 }
@@ -31,14 +32,23 @@ impl<'a> Library<'a> {
     pub fn of(node: &'a Node) -> Self {
         Self {
             name: name(node),
-            symbols: named(node, "symbols"),
+            symbols: named(node, "symbols")
+                .into_iter()
+                .map(|(name, symbol)| (name, (symbol, size(symbol))))
+                .collect(),
             device_sets: node.list("devicesets").collect(),
             by_name: named(node, "devicesets"),
         }
     }
 
     pub fn symbol(&self, name: &str) -> Option<&'a Node> {
-        self.symbols.get(name).copied()
+        self.symbols.get(name).map(|(node, _)| *node)
+    }
+
+    /// How many elements the symbol of a gate takes to draw.
+    pub fn size(&self, gate: &Node) -> usize {
+        let symbol = gate.attr("symbol").and_then(|s| self.symbols.get(s));
+        symbol.map_or(0, |(_, size)| *size)
     }
 
     /// The symbols that no gate uses, by name.
@@ -49,7 +59,7 @@ impl<'a> Library<'a> {
             .symbols
             .iter()
             .filter(|(name, _)| !used.contains(*name));
-        symbols.map(|(name, node)| (*name, *node)).collect()
+        symbols.map(|(name, (node, _))| (*name, *node)).collect()
     }
 }
 
@@ -143,15 +153,20 @@ impl<'a> Device<'a> {
     /// The name of the device: that of its set, with the technology for `*` and the package variant for `?`, which stand
     /// at the end when the name has none.
     pub fn full_name(&self, technology: &str) -> String {
-        let mut full = name(self.set).to_owned();
-        match (full.contains('*'), full.contains('?')) {
-            (true, true) => {}
-            (true, false) => full.push('?'),
-            (false, true) => full.push('*'),
-            (false, false) => full.push_str("*?"),
-        }
-        full.replace('*', technology).replace('?', name(self.node))
+        full_name(name(self.set), name(self.node), technology)
     }
+}
+
+/// See [`Device::full_name`].
+pub(in crate::eagle) fn full_name(set: &str, device: &str, technology: &str) -> String {
+    let mut full = set.to_owned();
+    match (full.contains('*'), full.contains('?')) {
+        (true, true) => {}
+        (true, false) => full.push('?'),
+        (false, true) => full.push('*'),
+        (false, false) => full.push_str("*?"),
+    }
+    full.replace('*', technology).replace('?', device)
 }
 
 /// The values of attribute elements by their name in capitals, since EAGLE does not tell letter cases apart.
@@ -200,10 +215,9 @@ impl<'a> Part<'a> {
         };
         let symbol = |g: &Node| library.symbol(g.attr("symbol")?);
         let symbols: Vec<_> = device.gates().map(symbol).collect();
-        let size = |s: Option<&Node>| s.map_or(0, |s| s.children.len());
         Some(Self {
             library: library.name,
-            sizes: symbols.iter().copied().map(size).collect(),
+            sizes: device.gates().map(|g| library.size(g)).collect(),
             symbols,
             device,
             full_name,

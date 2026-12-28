@@ -35,7 +35,7 @@ A file is a list of records of 24 bytes, a list of long texts, and blocks with r
 - **2.4** A length is in tenths of a micrometre in 4 bytes. Widths, drills, sizes and distances are half of the value in 2 bytes.
 - **2.5** The angle has 12 bits for a full turn. 0x1000 is mirrored, and 0x4000 is spin.
 - **2.6** The last byte of a wire says how it is bent: 0 straight, 0x78 to 0x7B a quarter and 0x7C to 0x7F half of a circle. 0x81 is any arc: its coordinates have 3 bytes each and their signs in byte 19, and bytes 7, 11 and 15 are one coordinate of the centre, X where the chord is steep and Y where it is flat. The bits of byte 22 are the style (1, 2), flat ends (0x10) and counter-clockwise (0x20).
-- **2.7** References are numbers from 1: an element names its library and package, a contact its element and pad, a pin its part, gate and pin. The tree has the names. Names that a list has twice get a number.
+- **2.7** References are numbers from 1: an element names its library and package, a contact its element and pad, a pin its part, gate and pin. The tree has the names. Names that a list has twice get a number, those of libraries in a schematic too.
 - **2.8** Records whose code is not known are left out, with what they hold.
 
 ## LG-EAGLE-3 Binary: items
@@ -44,7 +44,8 @@ A file is a list of records of 24 bytes, a list of long texts, and blocks with r
 - **3.2** The layers that a via connects are the halves of byte 16, counted from 0.
 - **3.3** A device connects its gates to its package with a number for each pad. The device set says how many of the low bits are the pin; the rest is the gate. Numbers have one byte or two.
 - **3.4** The technologies of a device follow each other, the last letter of each with its highest bit set. With attributes, 0x01 is before each attribute name, 0x04 before each technology and 0x02 before each of its values.
-- **3.5** A part without a value of its own has none, although the file stores the name of its device.
+  These names and values are texts as in 4.1.
+- **3.5** A part without a value of its own has none, although the file stores the name of its device, which is made as LG-ESCH-2.4 says.
 - **3.6** The texts of a smashed part are elements `attribute` with a place. One at the origin of its part is not shown.
 - **3.7** An attribute of the drawing or of a part is one text, `NAME!value`.
 

@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::library::{Libraries, Part, name};
 use super::values::untagged;
+use crate::eagle::budget::size;
 use crate::eagle::tree::Node;
 
 /// The schematic or a module: its parts and what its sheets say about them.
@@ -35,10 +36,6 @@ pub(super) fn part_key(node: &Node, attribute: &str) -> String {
     attr(node, attribute).to_uppercase()
 }
 
-fn count(node: &Node) -> usize {
-    1 + node.children.iter().map(count).sum::<usize>()
-}
-
 impl<'a> Definition<'a> {
     pub fn of(node: &'a Node, libraries: &Libraries<'a>) -> Self {
         let parts = node.list("parts");
@@ -52,7 +49,7 @@ impl<'a> Definition<'a> {
             wired: HashSet::new(),
             port_nets: HashMap::new(),
             ports: node.list("ports").map(name).collect(),
-            size: node.child("sheets").map_or(0, count),
+            size: node.child("sheets").map_or(0, size),
         };
         for (s, sheet) in node.list("sheets").enumerate() {
             for (i, instance) in sheet.list("instances").enumerate() {
@@ -118,9 +115,9 @@ impl<'a> Definition<'a> {
 pub(super) struct Scope {
     /// The instances from the outside in, each followed by a colon. Empty for the schematic itself.
     pub path: String,
-    /// In front of the names of parts, unless `offset` counts.
+    /// In front of the names of parts.
     parts_path: String,
-    /// Added to the numbers of the parts instead of a path when it is not zero.
+    /// Added to the numbers of the parts when it is not zero. The path of the instance is not in their names then.
     offset: u32,
     /// The names of the nets at the ports, from outside.
     ports: HashMap<String, String>,
@@ -143,8 +140,10 @@ impl Scope {
             let letters = name.trim_end_matches(|c: char| c.is_ascii_digit());
             let number: Option<u32> = name.get(letters.len()..).and_then(|n| n.parse().ok());
             if let Some(number) = number.and_then(|n| n.checked_add(self.offset)) {
-                return format!("{letters}{number}");
+                return format!("{}{letters}{number}", self.parts_path);
             }
+            // Without a number only the path tells it from the same part in another instance.
+            return format!("{}{name}", self.path);
         }
         format!("{}{name}", self.parts_path)
     }
@@ -159,15 +158,20 @@ impl Scope {
             let inner = net.unwrap_or_else(|| format!("{path}{port}"));
             (port.to_owned(), inner)
         };
-        let offset = attr(instance, "offset").parse().unwrap_or_default();
+        let offset: u32 = attr(instance, "offset").parse().unwrap_or_default();
         Self {
             ports: module.list("ports").map(port).collect(),
             parts_path: if offset > 0 {
                 self.parts_path.clone()
             } else {
-                format!("{}{own}:", self.parts_path)
+                // The whole path, since the names in an outer instance with an offset do not say which one it is.
+                path.clone()
             },
-            offset,
+            offset: if offset > 0 {
+                offset.saturating_add(self.offset)
+            } else {
+                0
+            },
             path,
         }
     }
@@ -191,9 +195,11 @@ mod tests {
         assert_eq!(scope.part("R1"), "TOP:LEFT:R1");
         let numbered = Scope {
             offset: 300,
+            parts_path: String::new(),
             ..scope
         };
         assert_eq!(numbered.part("U1"), "U301");
+        assert_eq!(numbered.part("LOGO"), "TOP:LEFT:LOGO");
         assert_eq!(numbered.net("N$1"), "TOP:LEFT:N$1");
     }
 }

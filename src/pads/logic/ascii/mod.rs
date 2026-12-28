@@ -9,6 +9,7 @@ use super::data::{self, FontChoice, Schematic, Settings, Sheet};
 use crate::notes::Notes;
 use cursor::{Fields, Lines, keyword};
 use ecad_model::Diagnostic;
+use std::collections::HashSet;
 
 /// The first bytes of a schematic, before `LOGIC` of any product name such as `POWERLOGIC`.
 const START: &[u8] = b"*PADS-";
@@ -48,6 +49,7 @@ pub(super) fn read_schematic(text: &str, notes: &mut Notes) -> Schematic {
     let mut design = Schematic::default();
     let mut sheet = Sheet::default();
     let mut started = false;
+    let mut titles = Vec::new();
     while let Some(line) = lines.next_section() {
         let Some(word) = keyword(line) else {
             continue;
@@ -57,12 +59,14 @@ pub(super) fn read_schematic(text: &str, notes: &mut Notes) -> Schematic {
             "SCH" => settings(&mut lines, &mut design.settings),
             "FIELDS" => fields(&mut lines, &mut design.fields),
             "SHT" => {
-                let next = sheet_header(line);
+                let (next, title) = sheet_header(line);
                 if std::mem::replace(&mut started, true) || !is_empty(&sheet) {
+                    titles.resize(design.sheets.len() + 1, "");
                     design.sheets.push(std::mem::replace(&mut sheet, next));
                 } else {
                     sheet = next;
                 }
+                titles.push(title);
             }
             "TEXT" => sheet.texts.extend(items::free_texts(&mut lines)),
             "LINES" => sheet.drawings.extend(items::drawings(&mut lines)),
@@ -93,6 +97,7 @@ pub(super) fn read_schematic(text: &str, notes: &mut Notes) -> Schematic {
     if started || !is_empty(&sheet) {
         design.sheets.push(sheet);
     }
+    name_sheets(&mut design.sheets, &titles);
     if lines.peek_section().is_none() && !text.contains("*END*") {
         notes.add(
             Diagnostic::warning(
@@ -133,26 +138,72 @@ fn header(line: &str, design: &mut Schematic) {
     }
 }
 
-/// `*SHT* number name parent-number parent-name`. A sheet of the top level has the parent -1 or 0.
-fn sheet_header(line: &str) -> Sheet {
+/// `*SHT* number name parent-number parent-name`. Gives what follows the number too.
+fn sheet_header(line: &str) -> (Sheet, &str) {
     let mut fields = Fields::new(line);
     fields.word();
     let number = fields.integer();
-    // A name can have spaces in it, so that the parent is taken from the right.
-    let rest = fields.rest();
-    let mut words = rest.rsplitn(3, char::is_whitespace);
-    let _parent_name = words.next();
-    let parent = words.next().and_then(cursor::number).unwrap_or(-1.0) as i64;
-    let name = words.next().unwrap_or(rest).trim();
-    Sheet {
+    let sheet = Sheet {
         number,
-        name: if name.starts_with("$$$") {
-            String::new()
-        } else {
-            name.to_owned()
-        },
-        parent: (parent > 0).then_some(parent),
         ..Sheet::default()
+    };
+    (sheet, fields.rest())
+}
+
+/// One way to read the title of a sheet.
+#[derive(Clone, Copy)]
+struct Title<'a> {
+    name: &'a str,
+    /// A sheet of the top level has the parent -1 or 0.
+    parent: i64,
+    parent_name: &'a str,
+}
+
+/// Every way to read a title. Both names can have spaces and numbers in them.
+fn readings(title: &str) -> Vec<Title<'_>> {
+    // No name has more words than this.
+    const WORDS: usize = 32;
+    let mut read = Vec::new();
+    let mut from = 0;
+    for word in title.split_whitespace().take(2 * WORDS) {
+        let at = title.get(from..).and_then(|rest| rest.find(word));
+        let at = from + at.unwrap_or(0);
+        from = at + word.len();
+        let (Some(name), Some(after)) = (title.get(..at), title.get(from..)) else {
+            continue;
+        };
+        if let (false, Ok(parent)) = (name.trim().is_empty(), word.parse()) {
+            read.push(Title {
+                name: name.trim(),
+                parent,
+                parent_name: after.trim(),
+            });
+        }
+    }
+    read
+}
+
+/// Finds the name and the parent of each sheet: the parent has the number and the name that the title says.
+fn name_sheets(sheets: &mut [Sheet], titles: &[&str]) {
+    let read: Vec<Vec<Title<'_>>> = titles.iter().map(|title| readings(title)).collect();
+    let numbered = sheets.iter().zip(&read);
+    let known: HashSet<(i64, &str)> = numbered
+        .flat_map(|(sheet, read)| read.iter().map(|title| (sheet.number, title.name)))
+        .collect();
+    for ((sheet, title), read) in sheets.iter_mut().zip(titles).zip(&read) {
+        let find = |test: &dyn Fn(&Title<'_>) -> bool| read.iter().rev().find(|t| test(t)).copied();
+        let top = |t: &Title<'_>| {
+            t.parent <= 0 && (t.parent_name.is_empty() || t.parent_name.starts_with("$$$"))
+        };
+        let found = find(&|t| t.parent > 0 && known.contains(&(t.parent, t.parent_name)))
+            .or_else(|| find(&top))
+            .or_else(|| find(&|t| t.parent_name.split_whitespace().count() == 1))
+            .or_else(|| find(&|t| !t.parent_name.is_empty()));
+        let name = found.map_or(title.trim(), |t| t.name);
+        if !name.starts_with("$$$") {
+            name.clone_into(&mut sheet.name);
+        }
+        sheet.parent = found.map(|t| t.parent).filter(|parent| *parent > 0);
     }
 }
 

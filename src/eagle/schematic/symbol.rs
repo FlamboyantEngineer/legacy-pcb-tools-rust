@@ -8,10 +8,10 @@ use ecad_model::schematic::{
     Field, FieldRole, Pin, PinDecoration, PinElectrical, SchGraphic, SchSymbol, UnitBody,
 };
 
-use super::budget::Budget;
 use super::drawing::{Display, Lettering, Look, Pen, placed_text};
 use super::library::{Device, Library, Part, description, name, supplies};
 use super::values::{Place, Turn, is_yes, overlined, point, untagged};
+use crate::eagle::budget::Budget;
 use crate::eagle::tree::Node;
 use crate::notes::Notes;
 
@@ -358,8 +358,7 @@ fn library_symbol(
     budget: &Budget,
     notes: &mut Notes,
 ) -> Option<SchSymbol> {
-    let size = |g: &Node| Some(1 + library.symbol(g.attr("symbol")?)?.children.len());
-    if !budget.take(device.gates().filter_map(size).sum()) {
+    if !budget.take(device.gates().map(|g| 1 + library.size(g)).sum()) {
         return None;
     }
     let gates: Vec<(u32, &str, &Node)> = (1..)
@@ -411,6 +410,15 @@ fn of_gates(
     for (i, &(unit, gate, node)) in gates.iter().enumerate() {
         let body = Body::of(node, gate, device, pen, notes);
         if i > 0 {
+            // The model has texts for the first unit only. The designator and the value are the same for all.
+            let is_own = |l: &Lettering| {
+                let name = l.placeholder();
+                !matches!(name.as_deref(), Some("NAME" | "VALUE" | "PART" | "GATE"))
+            };
+            if body.letterings.iter().any(is_own) {
+                let text = "Texts of gates after the first one are left out.";
+                notes.add(Diagnostic::info("eagle.lib.gate-texts", text), full_name);
+            }
             symbol.other_units.push(UnitBody {
                 unit,
                 graphics: body.graphics,

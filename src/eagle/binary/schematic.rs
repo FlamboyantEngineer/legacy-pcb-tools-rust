@@ -1,10 +1,11 @@
 //! Schematics: parts refer to device sets by number, and nets to parts, gates and pins.
 
 use super::board::attribute;
-use super::library::{device_name, library, technologies};
+use super::library::{device_name, library, name_of, technologies};
 use super::records::{Kind, Record};
-use super::shapes::{at_position, drawing, is_smashed, item, part_texts, rotation};
+use super::shapes::{at_position, drawing, is_smashed, item, part_texts, rotation, unique_names};
 use super::trailer::Trailer;
+use crate::eagle::schematic::full_name;
 use crate::eagle::tree::Node;
 
 /// What parts and pins refer to by number.
@@ -23,8 +24,11 @@ struct Library<'r, 'a> {
 /// The element `schematic`.
 pub(super) fn schematic(record: &Record<'_>, trailer: &Trailer<'_>) -> Node {
     let sheets: Vec<_> = record.all(Kind::Sheet).collect();
+    let own_names = record.all(Kind::Library).map(name_of);
+    let names = unique_names(own_names, "LIBRARY");
+    let libraries = || record.all(Kind::Library).zip(&names);
     let tables = Tables {
-        libraries: record.all(Kind::Library).map(tables_of).collect(),
+        libraries: libraries().map(|(l, name)| tables_of(l, name)).collect(),
         parts: sheets.iter().flat_map(|s| s.all(Kind::Part)).collect(),
     };
     let attributes = || record.all(Kind::Attribute);
@@ -41,35 +45,22 @@ pub(super) fn schematic(record: &Record<'_>, trailer: &Trailer<'_>) -> Node {
         }
     }
     Node::new("schematic")
-        .with_child(Node::new("libraries").with_children(record.all(Kind::Library).map(library)))
+        .with_child(
+            Node::new("libraries").with_children(libraries().map(|(l, name)| library(l, name))),
+        )
         .with_child(Node::new("attributes").with_children(global.map(attribute)))
         .with_child(Node::new("classes").with_children(trailer.classes.iter().cloned()))
         .with_child(Node::new("parts").with_children(parts))
         .with_child(Node::new("sheets").with_children(sheets.iter().map(|s| tables.sheet(s))))
 }
 
-fn tables_of<'r, 'a>(record: &'r Record<'a>) -> Library<'r, 'a> {
+fn tables_of<'r, 'a>(record: &'r Record<'a>, name: &'r str) -> Library<'r, 'a> {
     let sections = || [0, 1, 2].into_iter().flat_map(|i| record.group(i));
-    let name = sections().map(|s| s.text(16)).find(|n| !n.is_empty());
     Library {
-        name: name.unwrap_or_default(),
+        name,
         symbols: sections().flat_map(|s| s.all(Kind::Symbol)).collect(),
         sets: sections().flat_map(|s| s.all(Kind::DeviceSet)).collect(),
     }
-}
-
-/// The name of a device with its variant and technology, which is the value of a part that has none of its own. Marks in
-/// the name say where the two go: `?` and `*`. They are at the end without them.
-fn full_name(set: &str, device: &str, technology: &str) -> String {
-    let mut name = set.to_owned();
-    for (mark, part) in [('?', device), ('*', technology)] {
-        if name.contains(mark) {
-            name = name.replace(mark, part);
-        } else {
-            name.push_str(part);
-        }
-    }
-    name
 }
 
 impl<'r, 'a> Tables<'r, 'a> {
@@ -90,6 +81,7 @@ impl<'r, 'a> Tables<'r, 'a> {
         let set = found.map_or("", |(_, set)| set.text(18));
         let device = device.map_or("", device_name);
         let value = record.text(16);
+        // The value of a part that has none of its own.
         let usual = full_name(set, device, technology);
         Node::new("part")
             .with("name", record.text(11))

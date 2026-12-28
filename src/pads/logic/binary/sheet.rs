@@ -79,8 +79,9 @@ pub(super) fn fill(
     let buses = tables.pool(pool::BUSES).records(BUS_LEN).enumerate();
     sheet.buses = buses.map(|(i, record)| reader.bus(i, record)).collect();
     sheet.references = reader.references();
-    let dots = tables.pool(pool::DOTS).records(DOT_LEN);
-    sheet.dots = dots.map(|record| record.place(4)).collect();
+    let dots = tables.pool(pool::DOTS).records(DOT_LEN).enumerate();
+    let dots = dots.map(|(index, record)| (format!("@@@D{index}"), record.place(4)));
+    sheet.dots = dots.collect();
     sheet.signals = reader.signals(&sheet.parts);
     let names = tables.pool(pool::NET_NAMES).records(NET_NAME_LEN);
     let names = names.filter_map(|record| reader.net_name(record, &sheet.parts));

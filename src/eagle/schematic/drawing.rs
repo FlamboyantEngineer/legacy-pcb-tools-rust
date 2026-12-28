@@ -10,6 +10,7 @@ use ecad_model::schematic::SchGraphic;
 use ecad_model::{Diagnostic, Point};
 
 use super::values::{Place, Turn, alignment, is_yes, length, number, point};
+use crate::eagle::budget::MOST_ZONES;
 use crate::eagle::tree::Node;
 use crate::notes::Notes;
 
@@ -17,8 +18,6 @@ use crate::notes::Notes;
 const FRAME_STRIP: f64 = 150.0;
 /// Height of the zone names of a frame.
 const ZONE_NAME: f64 = 90.0;
-/// Most zones along one side of a frame. More would be a damaged file.
-const MOST_ZONES: i64 = 200;
 /// Ink of an area that has no outline of its own.
 const NO_OUTLINE: Coord = -1;
 

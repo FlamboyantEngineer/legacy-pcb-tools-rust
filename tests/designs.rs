@@ -68,6 +68,59 @@ fn designs_are_found_by_content() {
 }
 
 #[test]
+fn a_damaged_design_is_found_and_says_what_is_wrong() {
+    // LG-CORE-2.6
+    let cut = |bytes: &[u8]| bytes[..bytes.len() - 20].to_vec();
+    let mut upload = files(&[
+        ("amp.brd", &cut(EAGLE_BOARD.as_bytes())),
+        ("cap.dsn", &CAPTURE[..600]),
+        ("sheet.sch", &cut(EAGLE_SHEET.as_bytes())),
+    ]);
+    let paths: Vec<String> = upload.keys().cloned().collect();
+    let designs = find_designs(&paths, &mut upload);
+    let found: Vec<_> = designs.iter().flat_map(|d| d.files.clone()).collect();
+    assert_eq!(found, ["amp.brd", "cap.dsn", "sheet.sch"]);
+    for design in &designs {
+        let opened = open_design(design, &mut upload, &DesignOptions::default());
+        assert!(matches!(opened, Err(Error::Damaged(_))), "{}", design.path);
+    }
+}
+
+#[test]
+fn a_file_that_is_locked_is_found_by_its_name() {
+    // LG-CORE-2.6
+    let locked = |_: &str| -> std::io::Result<Option<Vec<u8>>> {
+        Err(std::io::ErrorKind::PermissionDenied.into())
+    };
+    let designs = find_designs(&["amp.brd", "notes.txt", "own.lbr"], &mut { locked });
+    let kinds: Vec<_> = designs.iter().map(|d| (d.path.as_str(), d.kind)).collect();
+    assert_eq!(kinds, [("amp.brd", Document), ("own.lbr", Library)]);
+    let error = open_design(&designs[0], &mut { locked }, &DesignOptions::default());
+    assert!(matches!(error, Err(Error::Unreadable(why)) if why.contains("amp.brd")));
+}
+
+#[test]
+fn a_library_of_pads_is_one_under_any_name() {
+    // LG-CORE-2.1
+    let mut upload = files(&[
+        ("a/amp.pcb", PADS_BOARD),
+        ("a/parts.txt", b"*PADS-LIBRARY-PART-TYPES-V9*\n\n*END*\n"),
+        ("b/blinker.txt", PADS_SHEET),
+        ("b/decals.asc", b"*PADS-LIBRARY-PCB-DECALS-V9*\n\n*END*\n"),
+    ]);
+    let paths: Vec<String> = upload.keys().cloned().collect();
+    let designs = find_designs(&paths, &mut upload);
+    let kinds: Vec<_> = designs.iter().map(|d| (d.path.as_str(), d.kind)).collect();
+    let expected = [
+        ("a/amp.pcb", Document),
+        ("a/parts.txt", Library),
+        ("b/blinker.txt", Document),
+        ("b/decals.asc", Library),
+    ];
+    assert_eq!(kinds, expected);
+}
+
+#[test]
 fn names_and_places_join_a_board_with_its_schematic() {
     // LG-CORE-2.2
     use FileKind::{AllegroDrawing, CaptureDesign};

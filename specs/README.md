@@ -35,6 +35,7 @@ builds for `wasm32-unknown-unknown`. Lengths are integer nanometres with Y up. A
 None of the programs keeps a file that says which board belongs to which schematic.
 
 - **LG-CORE-2.1** `find_designs` finds every board, schematic and library of these formats among other files, by content.
+  A library of PADS is one under any name.
   Text files whose first bytes are not those of PADS are not read further, and a file of another program with one of these
   endings is passed over.
 - **LG-CORE-2.2** A board and a schematic are one design when they have one name in one folder; or one name in folders of
@@ -44,3 +45,13 @@ None of the programs keeps a file that says which board belongs to which schemat
 - **LG-CORE-2.4** `open_design` gives a pair as one design. Its source is that of the board. If one of the two cannot be
   opened, the other one is given with the note `legacy.design.file`. If neither can, it is an error.
 - **LG-CORE-2.5** Without `DesignOptions::board` the board of a pair is not read.
+- **LG-CORE-2.6** A damaged design is found as what it was, and `open_design` says what is wrong with it. A file that
+  cannot be read is found when its name is one that only these programs use: `.brd`, `.dra`, `.dsn`, `.olb`, `.lbr`.
+
+## Lab
+
+- **LG-LAB-1.1** Of several requests for files only the last one counts, however late the others arrive.
+- **LG-LAB-2.1** A net has the same name on the board and in the schematic. `RESET` and `/RESET` are two nets.
+- **LG-LAB-2.2** What is picked on the board brings up the sheet that has its part and its net, then one with the part, then
+  one with the net.
+- **LG-LAB-2.3** A part without a designator cannot be picked.

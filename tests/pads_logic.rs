@@ -101,10 +101,11 @@ fn files_are_told_by_their_content() {
     // LG-PSCH-1.1
     let kind = |bytes: &[u8]| identify("file", bytes);
     let logic = Some(FileKind::PadsLogic);
+    let library = Some(FileKind::PadsLibrary);
     assert_eq!(kind(BLINKER), logic);
     assert_eq!(kind(b"*PADS-POWERLOGIC-V5.2* DESIGN\r\n"), logic);
-    assert_eq!(kind(b"*PADS-LIBRARY-SCH-DECALS-V9*\r\n"), logic);
-    assert_eq!(kind(b"*PADS-LIBRARY-PART-TYPES-V9*\r\n"), logic);
+    assert_eq!(kind(b"*PADS-LIBRARY-SCH-DECALS-V9*\r\n"), library);
+    assert_eq!(kind(b"*PADS-LIBRARY-PART-TYPES-V9*\r\n"), library);
     for other in [
         &b"!PADS-POWERPCB-V9.5-MILS! DESIGN\r\n"[..],
         b"*PADS-LIBRARY-PCB-DECALS-V9*\r\n",
@@ -671,4 +672,141 @@ fn a_decal_that_is_placed_too_often_is_left_out() {
         notes(&design).last(),
         Some(&("pads.sch.too-large", &["BIG".to_owned()][..]))
     );
+}
+
+#[test]
+fn a_text_can_look_like_a_section() {
+    // LG-PSCH-1.4
+    let text = "*PADS-LOGIC-V9.0*\n*SHT* 1 A -1 $$$NONE\n*TEXT*\n100 100 0 0 100 10\n*DNP*\n\
+        100 300 0 0 100 10\nSecond\n*END*\n";
+    let design = read_any("a.txt", text.as_bytes()).unwrap();
+    let texts = sheet(&design, 0).texts.iter();
+    let shown: Vec<_> = texts.map(|t| t.text.as_str()).collect();
+    assert_eq!(shown, ["*DNP*", "Second"]);
+    assert_eq!(
+        notes(&design).len(),
+        1,
+        "only the paper: {:?}",
+        notes(&design)
+    );
+}
+
+#[test]
+fn names_of_sheets_can_have_spaces_and_numbers() {
+    // LG-PSCH-2.1, LG-PSCH-2.4
+    let titles = [
+        "1 Main 1 Board -1 $$$NONE",
+        "2 PWR 3 1 Main 1 Board",
+        "3 IO 2 PWR 3",
+        "4 Lost Sheet 9 Not Here",
+        "5 $$$ONE 0",
+        "6 Plain",
+    ];
+    let sheets = titles.join("\n*SHT* ");
+    let text = format!("*PADS-LOGIC-V9.0*\n*SHT* {sheets}\n*END*\n");
+    let design = read_any("a.txt", text.as_bytes()).unwrap();
+    let names: Vec<_> = schematic(&design)
+        .sheets
+        .iter()
+        .map(|s| s.name.as_str())
+        .collect();
+    let expected = [
+        "Main 1 Board",
+        "PWR 3",
+        "IO",
+        "Lost Sheet",
+        "Sheet 5",
+        "Plain",
+    ];
+    assert_eq!(names, expected);
+    let below = [
+        "PWR 3 below Main 1 Board",
+        "IO below PWR 3",
+        "Lost Sheet below 9",
+    ];
+    let told = notes(&design)
+        .into_iter()
+        .find(|(code, _)| *code == "pads.sch.hierarchy");
+    assert_eq!(told.unwrap().1, below);
+}
+
+#[test]
+fn a_net_name_is_a_label_on_a_wire_that_was_moved() {
+    // LG-PSCH-5.4, LG-PSCH-5.6
+    let near = changed(&[("2000   5100\n3000   5100\n", "2003   5103\n3003   5103\n")]);
+    let labels = |design: &Design| -> Vec<Point> {
+        let labels = sheet(design, 0).labels.iter();
+        let shown = labels.filter(|l| l.text.text == "SIG" && l.text.visible);
+        shown.map(|l| l.text.position).collect()
+    };
+    assert_eq!(labels(&near), labels(&blinker()));
+}
+
+#[test]
+fn a_net_name_can_stand_beside_a_tie_dot() {
+    // LG-PSCH-5.4
+    let named = |dot: &str| {
+        changed(&[(
+            "CLK          @@@O2        250 ",
+            &format!("CLK          {dot}        250 "),
+        )])
+    };
+    let design = named("@@@D0");
+    let mut labels = sheet(&design, 0).labels.iter();
+    let label = labels.find(|l| l.text.text == "CLK" && l.text.visible);
+    assert_eq!(label.map(|l| l.text.position), Some(mils(5250, 5000)));
+    assert_eq!(nets(&design), nets(&blinker()));
+    let lost = named("@@@D7");
+    assert!(notes(&lost).contains(&("pads.sch.loose-name", &["CLK (@@@D7)".to_owned()])));
+}
+
+#[test]
+fn old_decals_start_with_any_piece_or_a_terminal() {
+    // LG-PSCH-6.1
+    let decal = |name: &str, counts: &str, rest: &str| {
+        format!("{name} 0 0 100 10 100 10 0 {counts} 0\n{rest}\n")
+    };
+    let line = "COPOPN 2 10 0\n0 0\n100 0\n";
+    let circle = "COPCIR 2 10 0\n0 0\n100 0\n";
+    let pin = "T0 0 0 0 0 0 0 0 0 0 0 0 PIN\n";
+    let decals = [
+        decal("LINE", "1 0 0", line),
+        decal("ROUND", "1 0 0", circle),
+        decal("PINS", "0 0 1", pin),
+    ];
+    let text = format!("*PADS-LIBRARY-SCH-DECALS-V5*\n\n{}*END*\n", decals.concat());
+    let design = read_any("old.c", text.as_bytes()).unwrap();
+    let found: Vec<_> = design
+        .symbols
+        .iter()
+        .map(|s| (s.graphics.len(), s.pins.len()))
+        .collect();
+    assert_eq!(found, [(1, 0), (1, 0), (0, 1)]);
+}
+
+#[test]
+fn each_pin_of_a_connector_is_a_unit() {
+    // LG-PSCH-6.2
+    let text = "*PADS-LIBRARY-PART-TYPES-V9*\n\nHEADER HDR3 I CON 1 1 0 0 1\nTIMESTAMP 2026.01.01.00.00.00\n\
+        CONN 2 3\nPINL L\nPINS S\n1 0 L IN\n2 0 S OUT\n3 0 L\n\n*END*\n\
+        *PADS-LIBRARY-SCH-DECALS-V9*\n\nPINL 0 0 100 10 100 10 0 0 0 1 0\n\"Default Font\"\n\"Default Font\"\n\
+        T0 0 0 0 0 0 0 0 0 0 0 0 PIN\n\nPINS 0 0 100 10 100 10 0 0 0 1 0\n\"Default Font\"\n\"Default Font\"\n\
+        T50 0 0 0 0 0 0 0 0 0 0 0 PIN\n\n*END*\n";
+    let design = read_any("header.p", text.as_bytes()).unwrap();
+    assert_eq!(notes(&design), []);
+    let [header] = design.symbols.as_slice() else {
+        panic!("one symbol");
+    };
+    assert_eq!(header.unit_count, 3);
+    let units = std::iter::once(&header.pins).chain(header.other_units.iter().map(|u| &u.pins));
+    let pins: Vec<_> = units
+        .flatten()
+        .map(|p| (p.number.as_str(), p.name.as_str(), p.position))
+        .collect();
+    let expected = [
+        ("1", "IN", mils(0, 0)),
+        ("2", "OUT", mils(50, 0)),
+        ("3", "", mils(0, 0)),
+    ];
+    assert_eq!(pins, expected);
 }

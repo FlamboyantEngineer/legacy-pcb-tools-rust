@@ -61,7 +61,8 @@ pub(super) struct Sheet {
     pub parts: Vec<Part>,
     pub buses: Vec<Bus>,
     pub references: Vec<Reference>,
-    pub dots: Vec<Point>,
+    /// Tie dots with their names in the file, such as `@@@D0`.
+    pub dots: Vec<(String, Point)>,
     pub signals: Vec<Signal>,
     pub net_names: Vec<NetName>,
 }

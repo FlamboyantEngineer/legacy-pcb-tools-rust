@@ -209,6 +209,15 @@ impl Builder {
             && let Some(copper) = pad.copper_on(layer)
         {
             let into = |p: Point| (p - pad.position).rotated(Point::ZERO, -pad.rotation);
+            // A pad whose stack has no land here was closed until now.
+            if copper.size == Size::default() {
+                for (side, outer) in [Layer::TOP_COPPER, Layer::BOTTOM_COPPER].iter().enumerate() {
+                    if *outer == layer {
+                        pad.mask[side] = true;
+                        pad.paste[side] = pad.drill.is_none();
+                    }
+                }
+            }
             let mut polygons = copper.polygons();
             polygons.push(Polygon {
                 outline: polygon.outline.mapped(into, false),

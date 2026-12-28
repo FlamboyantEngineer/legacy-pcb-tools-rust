@@ -2,7 +2,7 @@
 //!
 //! In a folder of pages, ports and off-page connectors join the pages; the name of a supply joins the whole design.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use ecad_model::geometry::{Point, Text};
 use ecad_model::schematic::{LabelKind, LabelShape, NetLabel};
@@ -16,8 +16,11 @@ const MAX_MEMBERS: u32 = 1024;
 #[derive(Debug, Default)]
 pub(super) struct Spelling {
     first: HashMap<String, String>,
-    /// Names that are written in several ways.
-    pub varied: Vec<String>,
+    /// The first spelling of the part of bus names before the range, with all ranges.
+    buses: HashMap<String, (String, BTreeSet<(u32, u32)>)>,
+    /// Every way of writing a name, the first one first.
+    seen: Vec<String>,
+    is_seen: HashSet<String>,
 }
 
 impl Spelling {
@@ -31,22 +34,62 @@ impl Spelling {
         }
     }
 
-    fn add(&mut self, name: &str) {
+    pub fn add(&mut self, name: &str) {
         let name = with_range(name);
-        let first = self.first.entry(name.to_uppercase());
-        let first = first.or_insert_with(|| name.clone());
-        if *first != name && !self.varied.contains(first) {
-            self.varied.push(first.clone());
+        if let Some((bus, from, to)) = range(&name) {
+            let known = self.buses.entry(bus.to_uppercase());
+            let (_, ranges) = known.or_insert_with(|| (bus.to_owned(), BTreeSet::new()));
+            ranges.insert((from.min(to), from.max(to)));
+        } else {
+            let first = self.first.entry(name.to_uppercase());
+            first.or_insert_with(|| name.clone());
+        }
+        if self.is_seen.insert(name.clone()) {
+            self.seen.push(name);
         }
     }
 
     /// The name as the model gets it.
     pub fn of(&self, name: &str) -> String {
         let name = with_range(name);
-        self.first
-            .get(&name.to_uppercase())
-            .cloned()
+        if let Some((bus, ..)) = range(&name)
+            && let Some((first, _)) = self.buses.get(&bus.to_uppercase())
+            && let Some(range) = name.get(bus.len()..)
+        {
+            return format!("{first}{range}");
+        }
+        let line = self.line_of_bus(&name);
+        line.or_else(|| self.first.get(&name.to_uppercase()).cloned())
             .unwrap_or(name)
+    }
+
+    /// The name of a line of a bus, which is written as the bus is.
+    fn line_of_bus(&self, name: &str) -> Option<String> {
+        let digits = name.bytes().rev().take_while(u8::is_ascii_digit).count();
+        let first = name.len() - digits;
+        // The name of the bus itself can end with digits.
+        (first..name.len()).find_map(|at| {
+            let (bus, number) = name.split_at_checked(at)?;
+            let (spelled, ranges) = self.buses.get(&bus.to_uppercase())?;
+            let line: u32 = number.parse().ok()?;
+            let is_plain = number.len() == 1 || !number.starts_with('0');
+            let has_line =
+                |(from, to): &(u32, u32)| (*from..=*to).contains(&line) && to - from < MAX_MEMBERS;
+            (is_plain && ranges.iter().any(has_line)).then(|| format!("{spelled}{number}"))
+        })
+    }
+
+    /// Names that are written in several ways, as the model gets them.
+    pub fn varied(&self) -> Vec<String> {
+        let mut varied = Vec::new();
+        let mut known = HashSet::new();
+        for name in &self.seen {
+            let spelled = self.of(name);
+            if spelled != *name && known.insert(spelled.clone()) {
+                varied.push(spelled);
+            }
+        }
+        varied
     }
 }
 
@@ -168,13 +211,37 @@ mod tests {
         }
         assert_eq!(spelling.of("data[7-0]"), "Data[7..0]");
         assert_eq!(spelling.of("DATA[7..0]"), "Data[7..0]");
-        assert_eq!(spelling.of("data[0..7]"), "DATA[0..7]");
-        assert_eq!(spelling.varied, ["Data[7..0]"]);
+        assert_eq!(spelling.of("data[0..7]"), "Data[0..7]");
+        assert_eq!(spelling.varied(), ["Data[7..0]", "Data[0..7]"]);
         let mut reach = Reach::default();
         reach.ports.insert("DATA[7..0]".to_owned());
         assert_eq!(reach.connector("data[7:0]"), LabelKind::Hierarchical);
         assert_eq!(reach.supply("Data[7-0]"), LabelKind::Hierarchical);
         assert_eq!(reach.connector("Data[0-7]"), LabelKind::Local);
+    }
+
+    #[test]
+    fn the_lines_of_a_bus_are_written_as_the_bus_is() {
+        // LG-CAPTURE-4.5, LG-CAPTURE-4.6
+        let mut spelling = Spelling::default();
+        for name in [
+            "DATA0",
+            "DATA8",
+            "data08",
+            "Data[7..0]",
+            "Q2[0..15]",
+            "q212",
+        ] {
+            spelling.add(name);
+        }
+        let lines = members(&spelling.of("DATA[0..7]"));
+        assert_eq!(spelling.of("DATA0"), "Data0");
+        assert!(lines.contains(&spelling.of("data7")));
+        // These are no lines of the bus.
+        assert_eq!(spelling.of("data8"), "DATA8");
+        assert_eq!(spelling.of("DATA08"), "data08");
+        assert_eq!(spelling.of("q212"), "Q212");
+        assert_eq!(spelling.varied(), ["Data0", "Q212"]);
     }
 
     #[test]
@@ -202,6 +269,6 @@ mod tests {
             spelling.add(name);
         }
         assert_eq!(spelling.of("reset"), "Reset");
-        assert_eq!(spelling.varied, ["Reset"]);
+        assert_eq!(spelling.varied(), ["Reset"]);
     }
 }

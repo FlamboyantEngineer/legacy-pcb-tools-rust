@@ -5,6 +5,7 @@ mod pools;
 mod sheet;
 mod symbols;
 
+use ecad_model::Diagnostic;
 use ecad_model::geometry::Coord;
 
 use std::cell::Cell;
@@ -68,6 +69,13 @@ pub(super) fn read(bytes: &[u8], notes: &mut Notes) -> Result<Schematic, Error> 
     let sheets = pools.sheets.iter().zip(index.records(SHEET_LEN));
     let sheets = sheets.map(|(tables, record)| sheet(tables, record, &design));
     let sheets = sheets.collect();
+    if left.get() == 0 {
+        let note = Diagnostic::warning(
+            "pads.sch.too-large",
+            "The file names the same items too often. The last ones are left out.",
+        );
+        notes.add(note, "");
+    }
     Ok(Schematic {
         generator: "PADS Logic".to_owned(),
         version: version.to_string(),

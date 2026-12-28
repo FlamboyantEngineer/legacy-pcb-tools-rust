@@ -381,6 +381,51 @@ fn a_wire_over_a_foreign_pin_does_not_connect() {
     assert!(moved.x.abs() <= 2 && moved.y.abs() <= 2 && moved != Point::ZERO);
 }
 
+#[test]
+fn a_module_of_many_sheets_counts_with_all_of_them() {
+    // LG-ESCH-9.1, LG-ESCH-7.5
+    let module = |name: &str, sheets: usize| {
+        let sheets = "<sheet/>".repeat(sheets);
+        format!(r#"<module name="{name}" dx="1" dy="1"><sheets>{sheets}</sheets></module>"#)
+    };
+    let uses = |module: &str, count: usize| {
+        let inst = |i| format!(r#"<moduleinst name="{module}{i}" module="{module}" x="0" y="0"/>"#);
+        (0..count).map(inst).collect::<String>()
+    };
+    let modules = module("MANY", 600) + &module("ONE", 1);
+    let instances = uses("MANY", 30) + &uses("ONE", 1);
+    let sheet = format!("<sheet><moduleinsts>{instances}</moduleinsts></sheet>");
+    let design = read("top.sch", &file(&modules, "", &sheet));
+    assert_eq!(codes(&design), ["eagle.sch.too-many-modules"]);
+    let sheets = &schematic(&design).sheets;
+    assert_eq!(sheets.len(), 1 + 3 * 600 + 1);
+    // An instance without its sheets is one box.
+    assert_eq!(sheets[0].sheet_symbols.len(), 3 * 600 + 27 + 1);
+}
+
+#[test]
+fn parts_in_nested_modules_have_names_of_their_own() {
+    // LG-ESCH-7.3
+    let part = r#"<parts><part name="R1" library="own" deviceset="R-" device="0603"/></parts>"#;
+    let shown = r#"<instances><instance part="R1" gate="G$1" x="20" y="20"/></instances>"#;
+    let inner = format!(
+        r#"<module name="IN" dx="1" dy="1">{part}<sheets><sheet>{shown}</sheet></sheets></module>"#
+    );
+    let outer = r#"<module name="OUT" dx="1" dy="1"><sheets><sheet><moduleinsts>
+        <moduleinst name="X" module="IN" x="0" y="0"/><moduleinst name="Y" module="IN" offset="10" x="0" y="0"/>
+        </moduleinsts></sheet></sheets></module>"#;
+    let sheet = r#"<sheet><moduleinsts><moduleinst name="A" module="OUT" offset="100" x="0" y="0"/>
+        <moduleinst name="B" module="OUT" offset="200" x="0" y="0"/><moduleinst name="C" module="OUT" x="0" y="0"/>
+        <moduleinst name="D" module="OUT" x="0" y="0"/></moduleinsts></sheet>"#;
+    let design = read("top.sch", &file(&(inner + outer), "", sheet));
+    let symbols = schematic(&design).sheets.iter().flat_map(|s| &s.symbols);
+    let names: Vec<_> = symbols.map(|s| s.designator.as_str()).collect();
+    let expected = [
+        "A:X:R1", "R111", "B:X:R1", "R211", "C:X:R1", "C:R11", "D:X:R1", "D:R11",
+    ];
+    assert_eq!(names, expected);
+}
+
 /// A module in a module, each used twice, with parts numbered by path and by offset.
 fn modules() -> String {
     let inner = r#"<module name="LOAD" dx="20" dy="10"><ports><port name="IN" side="left" coord="0" direction="in"/></ports>
@@ -503,6 +548,20 @@ fn what_the_libraries_lack_is_told() {
         ["eagle.sch.lost-connection", "eagle.sch.missing-symbol"]
     );
     assert_eq!(design.diagnostics[1].items, ["X1"]);
+}
+
+#[test]
+fn texts_of_later_gates_of_a_library_are_told() {
+    // LG-ESCH-8.2
+    let library = LIBRARY.replacen(
+        "</symbol>",
+        r#"<text x="0" y="0" size="1" layer="94">Note</text></symbol>"#,
+        usize::MAX,
+    );
+    let text = format!("<eagle><drawing>{library}</drawing></eagle>");
+    let design = read("own.lbr", &text);
+    assert_eq!(codes(&design), ["eagle.lib.gate-texts"]);
+    assert_eq!(design.diagnostics[0].items, ["7400D", "7400FK"]);
 }
 
 #[test]

@@ -30,6 +30,14 @@ pub(super) struct Drawing<'a> {
     pub only_vector_font: bool,
 }
 
+impl<'a> Drawing<'a> {
+    /// What the drawing says of a name in capitals.
+    pub fn value_of(&self, name: &str) -> Option<&'a str> {
+        let own = (name == "DRAWING_NAME").then_some(self.name);
+        attribute(self.attributes, name).or(own)
+    }
+}
+
 /// The attributes in a list of elements `attribute`.
 pub(super) fn attributes<'n>(nodes: impl Iterator<Item = &'n Node>) -> BTreeMap<String, String> {
     let pair = |a: &Node| {
@@ -87,10 +95,8 @@ impl Builder<'_> {
         let of_part = part.and_then(|p| p.value_of(&name));
         if let Some((value, role)) = of_part {
             self.write(node, value, role, owner);
-        } else if let Some(value) = attribute(self.drawing.attributes, &name) {
+        } else if let Some(value) = self.drawing.value_of(&name) {
             self.write(node, value, TextRole::Plain, owner);
-        } else if name == "DRAWING_NAME" {
-            self.write(node, self.drawing.name, TextRole::Plain, owner);
         } else {
             self.inform(
                 "text-without-value",

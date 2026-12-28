@@ -640,8 +640,20 @@ fn library_part(
         let decal = g.decals.first().map(String::as_str).unwrap_or_default();
         (decal, g.pins.as_slice())
     });
+    // Each pin of a connector is a unit with the drawing for its type, as on a sheet.
+    let pins = part_type.gates.iter().flat_map(|gate| gate.pins.chunks(1));
+    let connector = pins.map(|pin| {
+        let kind = pin.first().map(|pin| pin.kind);
+        let mut own = part_type.variants.iter();
+        let own = own.find(|v| Some(v.kind) == kind);
+        let own = own.or(part_type.variants.first());
+        (own.map_or("", |v| v.decal.as_str()), pin)
+    });
+    let has_pins = part_type.gates.iter().any(|gate| !gate.pins.is_empty());
     let units: Vec<(&str, &[data::GatePin])> = match part_type.kind {
         PartKind::Part => gates.collect(),
+        PartKind::Connector if part_type.variants.is_empty() => gates.collect(),
+        PartKind::Connector if has_pins => connector.collect(),
         PartKind::Connector | PartKind::Ground | PartKind::Power | PartKind::OffPage => {
             variants.collect()
         }

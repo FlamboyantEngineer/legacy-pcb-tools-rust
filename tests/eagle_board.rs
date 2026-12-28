@@ -105,6 +105,97 @@ fn a_wide_line_inside_the_outline_is_a_slot() {
     assert!(!hole.drill.plated);
 }
 
+/// The four sides of a rectangle as lines of this width on the layer of the outline.
+fn sides([x0, y0, x1, y1]: [f64; 4], width: f64) -> String {
+    let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)];
+    let side = |ends: &[(f64, f64)]| {
+        let ((x1, y1), (x2, y2)) = (ends[0], ends[1]);
+        format!(r#"<wire x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" width="{width}" layer="20"/>"#)
+    };
+    corners.windows(2).map(side).collect()
+}
+
+#[test]
+fn a_closed_outline_of_wide_lines_is_the_edge() {
+    // LG-EPCB-8.2
+    let slot = r#"<wire x1="-20" y1="-15" x2="-10" y2="-15" width="1" layer="20"/>"#;
+    let open = r#"<wire x1="-20" y1="-10" x2="-10" y2="-10" width="0" layer="20"/>"#;
+    let plain = sides([-30.0, -30.0, 50.0, 40.0], 0.5) + slot + open;
+    let design = Sample {
+        plain: &plain,
+        ..Sample::default()
+    }
+    .read();
+    let board = design.board.as_ref().unwrap();
+    assert_eq!(board.outlines.len(), 1);
+    assert_eq!(board.outlines[0].bbox().max, mm(50.0, 40.0));
+    assert_eq!(board.cutouts[0].bbox().max, mm(20.0, 10.0));
+    let holes: Vec<_> = board.holes.iter().map(|h| h.position).collect();
+    assert_eq!(holes, [mm(-15.0, -15.0)]);
+    assert_eq!(codes(&design), ["eagle.pcb.outline-open"]);
+}
+
+#[test]
+fn a_slot_can_begin_at_the_edge() {
+    // LG-EPCB-8.2
+    let plain = r#"<wire x1="0" y1="0" x2="5" y2="5" width="1" layer="20"/>"#;
+    let design = Sample {
+        plain,
+        ..Sample::default()
+    }
+    .read();
+    let board = design.board.as_ref().unwrap();
+    assert_eq!(board.outlines[0].bbox().max, mm(20.0, 10.0));
+    assert_eq!(board.holes.len(), 1);
+}
+
+#[test]
+fn a_package_draws_its_dimensions() {
+    // LG-EPCB-5.5
+    let package = r#"<eagle><drawing><library><packages><package name="P">
+        <dimension x1="0" y1="0" x2="20" y2="0" x3="10" y3="12" textsize="1" layer="47"/>
+        </package></packages></library></drawing></eagle>"#;
+    let design = read_any("own.lbr", package.as_bytes()).unwrap();
+    assert_eq!(codes(&design), [""; 0]);
+    let texts = design.footprints[0].texts.iter();
+    let texts: Vec<_> = texts.map(|t| t.text.text.as_str()).collect();
+    assert_eq!(texts, ["20.00"]);
+}
+
+#[test]
+fn packages_draw_up_to_a_limit() {
+    // LG-EPCB-3.6
+    let package = |name: &str, lines: usize| {
+        let line = r#"<wire x1="0" y1="0" x2="1" y2="0" width="0.1" layer="21"/>"#;
+        format!(r#"<package name="{name}">{}</package>"#, line.repeat(lines))
+    };
+    let packages = package("BIG", 3_000) + &package("SMALL", 1);
+    let element = |i: usize| {
+        let package = if i < 400 { "BIG" } else { "SMALL" };
+        format!(r#"<element name="U{i}" library="l" package="{package}" value="" x="0" y="0"/>"#)
+    };
+    let elements: String = (0..401).map(element).collect();
+    let xml = format!(
+        r#"<eagle><drawing><board><plain>{EDGE}</plain><libraries><library name="l"><packages>{packages}
+        </packages></library></libraries><elements>{elements}</elements></board></drawing></eagle>"#
+    );
+    let design = read_any("big.brd", xml.as_bytes()).unwrap();
+    assert_eq!(codes(&design), ["eagle.pcb.too-large"]);
+    let board = design.board.unwrap();
+    assert_eq!(board.components.len(), 401);
+    let drawn = |part: usize| {
+        board
+            .graphics
+            .iter()
+            .filter(|g| g.component == Some(part))
+            .count()
+    };
+    assert_eq!(
+        [drawn(0), drawn(332), drawn(333), drawn(400)],
+        [3_000, 3_000, 0, 1]
+    );
+}
+
 #[test]
 fn a_part_has_its_pads_texts_and_attributes() {
     // LG-EPCB-3.1, LG-EPCB-3.4, LG-EPCB-4.3, LG-EPCB-4.4, LG-EPCB-4.5, LG-EPCB-6.1
@@ -202,6 +293,20 @@ fn a_smashed_part_has_its_texts_where_it_says() {
     let shown: Vec<_> = board.texts.iter().map(|t| t.text.text.as_str()).collect();
     assert_eq!(shown, ["U1", "MPN = ABC-1"]);
     assert_eq!(board.texts[0].text.position, mm(7.0, 8.0));
+
+    // What the drawing says stays where the package has it.
+    let xml = format!(
+        r#"<eagle><drawing><board><plain>{EDGE}</plain><libraries><library name="l"><packages><package name="P">
+        <text x="1" y="1" size="1" layer="21">&gt;DRAWING_NAME</text><text x="1" y="1" size="1" layer="21">&gt;NAME</text>
+        <text x="1" y="1" size="1" layer="21">&gt;GONE</text></package></packages></library></libraries><elements>
+        <element name="U1" library="l" package="P" value="" x="0" y="0" smashed="yes"/></elements></board></drawing></eagle>"#
+    );
+    let board = read_any("clock.brd", xml.as_bytes())
+        .unwrap()
+        .board
+        .unwrap();
+    let shown: Vec<_> = board.texts.iter().map(|t| t.text.text.as_str()).collect();
+    assert_eq!(shown, ["clock"]);
 }
 
 #[test]

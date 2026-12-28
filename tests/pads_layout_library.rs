@@ -50,7 +50,7 @@ fn library(text: &str) -> Design {
 fn every_decal_is_a_footprint() {
     assert_eq!(
         identify("parts.d", LIBRARY.as_bytes()),
-        Some(FileKind::PadsLayout)
+        Some(FileKind::PadsLibrary)
     );
     let design = library(LIBRARY);
     assert!(design.board.is_none());

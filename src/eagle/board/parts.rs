@@ -10,18 +10,22 @@ use super::builder::{Builder, Owner};
 use super::texts::{Part, attributes, placeholder};
 use super::turn::{Frame, Turn};
 use super::values::{point, yes};
+use crate::eagle::budget::size;
 use crate::eagle::tree::Node;
 
 /// The pads of the parts, by the names of the part and of the pad. A package can have several pads with one name.
 pub(super) type PadIndex<'n> = HashMap<&'n str, HashMap<String, Vec<usize>>>;
 
+/// A package, with the number of elements that it takes to draw.
+type Package<'n> = (&'n Node, usize);
+
 /// The packages of all libraries of a board.
 #[derive(Debug, Default)]
 pub(super) struct Packages<'n> {
     /// By the name of the library, its address when it is a managed one, and the name of the package.
-    by_name: HashMap<(&'n str, &'n str, &'n str), &'n Node>,
+    by_name: HashMap<(&'n str, &'n str, &'n str), Package<'n>>,
     /// By library and package when the requested address is not in the file.
-    fallback: HashMap<(&'n str, &'n str), &'n Node>,
+    fallback: HashMap<(&'n str, &'n str), Package<'n>>,
     /// The names of 3D packages by their addresses.
     models: HashMap<&'n str, &'n str>,
 }
@@ -34,6 +38,7 @@ impl<'n> Packages<'n> {
             let address = library.attr("urn").unwrap_or_default();
             for package in library.list("packages") {
                 let key = package.attr("name").unwrap_or_default();
+                let package = (package, size(package));
                 packages
                     .by_name
                     .entry((name, address, key))
@@ -49,7 +54,7 @@ impl<'n> Packages<'n> {
         packages
     }
 
-    fn of(&self, element: &Node) -> Option<&'n Node> {
+    fn of(&self, element: &Node) -> Option<Package<'n>> {
         let part = |name| element.attr(name).unwrap_or_default();
         let (library, package) = (part("library"), part("package"));
         let managed = self.by_name.get(&(library, part("library_urn"), package));
@@ -90,7 +95,9 @@ impl Builder<'_> {
             position: point(element, "x", "y"),
             turn: Turn::of(element.attr("rot")),
         };
-        let package = packages.of(element);
+        let known = packages.of(element);
+        let package = known.filter(|(_, size)| self.budget.take(*size));
+        let package = package.map(|(node, _)| node);
         let mut component = component(&part, &frame, package);
         text("package").clone_into(&mut component.footprint);
         component.library = Some(text("library").to_owned()).filter(|l| !l.is_empty());
@@ -117,6 +124,8 @@ impl Builder<'_> {
         let is_smashed = yes(element, "smashed", false);
         match package {
             Some(package) => self.package(package, &part, is_smashed, &owner),
+            // The note about the limit comes at the end.
+            None if known.is_some() => {}
             None => self.warn(
                 "package-missing",
                 "A part has no pads, because its package is not in the file.",
@@ -141,11 +150,19 @@ impl Builder<'_> {
             match item.name.as_str() {
                 "pad" => self.pad(item, owner),
                 "smd" => self.smd(item, owner),
-                "text" if is_smashed && placeholder(&item.text).is_some() => {}
+                "text" if is_smashed && self.is_moved(&item.text, part) => {}
+                "dimension" => self.dimension(item, owner),
                 "text" => self.text(item, Some(part), owner),
                 _ => self.draw(item, owner),
             }
         }
+    }
+
+    /// Whether a smashed part has the text where its attributes say. What the drawing gives stays in its place.
+    fn is_moved(&self, text: &str, part: &Part<'_>) -> bool {
+        placeholder(text).is_some_and(|name| {
+            part.value_of(&name).is_some() || self.drawing.value_of(&name).is_none()
+        })
     }
 
     /// A text of a smashed part, with its place on the board.

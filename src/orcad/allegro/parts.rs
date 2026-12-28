@@ -290,9 +290,11 @@ fn pad(stack: &Padstack, part: &Component, place: &PinPlace, layers: &Layers) ->
     } else {
         place.rotation
     };
+    // Around the hole, or what else the pad is, where there is no land.
+    let around = base.clone();
     let expansion = |open: &[Option<Aperture>; 2]| {
         let open = open.iter().flatten().next()?;
-        land.as_ref().map(|land| land.margin_to(open))
+        Some(around.margin_to(open))
     };
     Some(Pad {
         kind: match stack.bore {

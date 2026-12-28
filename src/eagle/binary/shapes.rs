@@ -282,9 +282,11 @@ pub(super) fn unique_names<'r>(
         } else {
             name.to_owned()
         };
-        if !seen.insert(name.clone()) {
-            name = format!("{name}_{}", index + 1);
-            seen.insert(name.clone());
+        let mut number = index + 1;
+        let first = name.clone();
+        while !seen.insert(name.clone()) {
+            name = format!("{first}_{number}");
+            number += 1;
         }
         unique.push(name);
     }

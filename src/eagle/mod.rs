@@ -2,6 +2,7 @@
 
 mod binary;
 mod board;
+mod budget;
 mod schematic;
 mod tree;
 
@@ -23,7 +24,9 @@ pub(crate) fn identify(bytes: &[u8]) -> Option<FileKind> {
         return binary::identify(bytes);
     }
     let source = crate::text::decode(bytes);
-    let document = tree::document(&source).ok()?;
+    let Ok(document) = tree::document(&source) else {
+        return damaged_kind(&source);
+    };
     let root = document.root_element();
     if !root.has_tag_name("eagle") {
         return None;
@@ -35,6 +38,23 @@ pub(crate) fn identify(bytes: &[u8]) -> Option<FileKind> {
         "library" => Some(FileKind::EagleLibrary),
         _ => None,
     })
+}
+
+/// What an XML file that is damaged somewhere was: the first element that says so comes before all its content.
+fn damaged_kind(source: &str) -> Option<FileKind> {
+    let (_, drawing) = source.split_once("<eagle")?.1.split_once("<drawing")?;
+    let kind = |tag: &str| {
+        let name = tag
+            .split(|c: char| c == '>' || c == '/' || c.is_whitespace())
+            .next();
+        match name {
+            Some("board") => Some(FileKind::EagleBoard),
+            Some("schematic") => Some(FileKind::EagleSchematic),
+            Some("library") => Some(FileKind::EagleLibrary),
+            _ => None,
+        }
+    };
+    drawing.split('<').find_map(kind)
 }
 
 /// Reads the file.

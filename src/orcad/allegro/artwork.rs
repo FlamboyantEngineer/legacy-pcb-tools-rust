@@ -29,6 +29,20 @@ const EDGE_GAP: Coord = 100_000;
 /// The kinds of blocks that artwork is made of.
 const FIGURES: [u8; 4] = [kind::FIGURE, kind::SHAPE, kind::RECT, kind::FRAME];
 
+/// The closed lines of a board edge. Parts at the edge can draw a piece of it, which meets the rest by eye only.
+fn closed(edges: &[Shape]) -> Outlines {
+    let [close, wide] = [DEFAULT_TOLERANCE, EDGE_GAP].map(|gap| assemble(edges, gap));
+    let area = |found: &Outlines| {
+        let areas = found.outlines.iter().map(|o| o.signed_area().abs());
+        areas.sum::<f64>()
+    };
+    if area(&wide) > 2.0 * area(&close) {
+        wide
+    } else {
+        close
+    }
+}
+
 /// The size of a character, by the number of a text block.
 #[derive(Debug, Clone, Copy)]
 struct Characters {
@@ -260,29 +274,23 @@ impl Reader<'_> {
     pub(super) fn read_outline(&mut self) {
         let board = |subclass| LayerCode::new(BOARD_GEOMETRY, subclass);
         let layers = [
-            vec![board(OUTLINE), board(CUTOUT)],
-            vec![board(DESIGN_OUTLINE), board(CUTOUT)],
-            vec![LayerCode::new(DRAWING_FORMAT, DESIGN_OUTLINE)],
+            board(OUTLINE),
+            board(DESIGN_OUTLINE),
+            LayerCode::new(DRAWING_FORMAT, DESIGN_OUTLINE),
         ];
         for in_definitions in [false, true] {
-            for codes in &layers {
-                let edges = self.edges(codes, in_definitions);
-                // Parts at the edge can draw a piece of it, which meets the rest by eye only.
-                let tried = [DEFAULT_TOLERANCE, EDGE_GAP].map(|gap| assemble(&edges, gap));
-                let area = |found: &Outlines| {
-                    let areas = found.outlines.iter().map(|o| o.signed_area().abs());
-                    areas.sum::<f64>()
-                };
-                let [close, wide] = tried;
-                let found = if area(&wide) > 2.0 * area(&close) {
-                    wide
-                } else {
-                    close
-                };
-                if !found.outlines.is_empty() {
-                    self.set_outline(found);
-                    return;
+            for code in layers {
+                let mut edges = self.edges(code, in_definitions);
+                // A cut-out alone is no board.
+                if closed(&edges).outlines.is_empty() {
+                    continue;
                 }
+                edges.extend(self.edges(board(CUTOUT), false));
+                if in_definitions {
+                    edges.extend(self.edges(board(CUTOUT), true));
+                }
+                self.set_outline(closed(&edges));
+                return;
             }
         }
         self.warn("no-outline", "The board has no closed outline.", "");
@@ -300,11 +308,11 @@ impl Reader<'_> {
         self.board.cutouts = found.cutouts;
     }
 
-    fn edges(&self, codes: &[LayerCode], in_definitions: bool) -> Vec<Shape> {
+    fn edges(&self, code: LayerCode, in_definitions: bool) -> Vec<Shape> {
         let blocks = self
             .db
             .blocks()
-            .filter(|b| FIGURES.contains(&b.kind) && codes.contains(&b.layer()));
+            .filter(|b| FIGURES.contains(&b.kind) && b.layer() == code);
         let blocks =
             blocks.filter(|b| (self.owner(b.word(3)) == Owner::Definition) == in_definitions);
         let mut edges = Vec::new();

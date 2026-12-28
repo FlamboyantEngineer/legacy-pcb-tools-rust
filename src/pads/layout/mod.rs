@@ -12,7 +12,12 @@ use crate::Error;
 
 /// Whether the bytes are a board or a decal library of PADS Layout.
 pub(crate) fn is_layout(_file_name: &str, bytes: &[u8]) -> bool {
-    ascii::is_ascii(bytes) || library::is_library(bytes) || binary::is_binary(bytes)
+    ascii::is_ascii(bytes) || binary::is_binary(bytes)
+}
+
+/// Whether the bytes are a library of decals.
+pub(crate) fn is_library(bytes: &[u8]) -> bool {
+    library::is_library(bytes)
 }
 
 /// Reads a board, or a decal library as footprints.

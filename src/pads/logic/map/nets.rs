@@ -4,7 +4,7 @@
 //! every group of wires that touch gets a label with the name of its net. A label that the sheet does not show is
 //! hidden.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use ecad_model::Diagnostic;
 use ecad_model::geometry::{Coord, Dash, Point, Text, mil};
@@ -89,22 +89,23 @@ pub(super) fn add(
             .or_default()
             .push(reference.at);
     }
-    let signals: HashMap<&str, &Signal> = source
+    // Names look for the wires where they are drawn.
+    let snapped: Vec<Signal> = source
         .signals
         .iter()
-        .map(|s| (s.name.as_str(), s))
+        .map(|signal| snapped(signal, pins, map.notes))
         .collect();
+    let signals: HashMap<&str, &Signal> = snapped.iter().map(|s| (s.name.as_str(), s)).collect();
     for reference in &source.references {
         let signal = signals.get(reference.net.as_str()).copied();
         add_reference(map, reference, signal, library, &names);
     }
-    for signal in &source.signals {
+    for signal in &snapped {
         let labelled = positions.get(signal.name.as_str());
-        let signal = snapped(signal, pins, map.notes);
-        add_signal(map, &signal, labelled.map_or(&[], Vec::as_slice));
+        add_signal(map, signal, labelled.map_or(&[], Vec::as_slice));
     }
     add_pin_names(map, source, &signals, pins, &names);
-    let dots: BTreeSet<Point> = source.dots.iter().copied().collect();
+    let dots: BTreeSet<Point> = source.dots.iter().map(|(_, at)| *at).collect();
     let junction = |position| Junction {
         position,
         diameter: map.dot_size,
@@ -364,7 +365,7 @@ fn below(segment: &[Point], text: &Text) -> Option<Point> {
     }
 }
 
-/// Net names that stand beside a pin such as `U1-A.3`.
+/// Net names that stand beside a pin such as `U1-A.3` or a tie dot. References and buses have theirs already.
 fn add_pin_names(
     map: &mut SheetMap<'_, '_>,
     source: &Sheet,
@@ -372,16 +373,23 @@ fn add_pin_names(
     pins: &HashMap<String, Point>,
     names: &Names<'_>,
 ) {
-    for name in source
-        .net_names
+    let references = source.references.iter().map(|r| r.id.as_str());
+    let named: HashSet<&str> = references
+        .chain(source.buses.iter().map(|b| b.id.as_str()))
+        .collect();
+    let dots: HashMap<&str, Point> = source
+        .dots
         .iter()
-        .filter(|n| !n.owner.starts_with("@@@"))
-    {
-        let Some(&at) = pins.get(&name.owner) else {
+        .map(|(id, at)| (id.as_str(), *at))
+        .collect();
+    let others = source.net_names.iter();
+    for name in others.filter(|n| !named.contains(n.owner.as_str())) {
+        let own = pins.get(&name.owner).or(dots.get(name.owner.as_str()));
+        let Some(&at) = own else {
             map.notes.add(
                 Diagnostic::warning(
                     "pads.sch.loose-name",
-                    "A net name stands beside a pin that is not on the sheet. It is left out.",
+                    "A net name stands beside a pin or a dot that is not on the sheet. It is left out.",
                 ),
                 format!("{} ({})", name.net, name.owner),
             );

@@ -31,9 +31,15 @@ pub struct Opened {
     on_sheets: BTreeMap<String, BTreeMap<usize, BTreeSet<Owner>>>,
 }
 
-/// How a net is called in both the board and the schematic.
+/// How a net is called in both the board and the schematic. A `/` in front belongs to it: it marks an inverted signal.
 fn common_name(name: &str) -> String {
-    name.trim_start_matches('/').to_uppercase()
+    name.to_uppercase()
+}
+
+/// The part that a click picks. One without a designator has no name to find it by.
+pub fn part_named(designator: &str) -> Option<String> {
+    let designator = designator.trim();
+    (!designator.is_empty()).then(|| designator.to_owned())
 }
 
 impl Opened {
@@ -73,8 +79,16 @@ impl Opened {
             self.nets
                 .extend(names.map(|n| (common_name(n), n.to_owned())));
         }
+        let on_board: BTreeSet<String> = self.nets.keys().cloned().collect();
         for net in schematic_nets(&self.design) {
             let name = common_name(&net.name);
+            // The path of a net that only its sheet knows starts with one too.
+            let bare = name.trim_start_matches('/');
+            let name = if !on_board.contains(&name) && on_board.contains(bare) {
+                bare.to_owned()
+            } else {
+                name
+            };
             let sheets = self.on_sheets.entry(name.clone()).or_default();
             let mut add = |instance: usize, owner: Owner| {
                 sheets.entry(instance).or_default().insert(owner);
@@ -138,18 +152,33 @@ impl Opened {
         owners
     }
 
-    /// The first sheet instance that has what is picked, unless this one has it.
+    /// The first sheet instance that has the most of what is picked, unless this one has as much. The part counts more
+    /// than its net, which can be on every sheet.
     pub fn sheet_with(&self, picked: &Picked, shown: usize) -> usize {
         let count = self
             .design
             .schematic
             .as_ref()
             .map_or(0, |s| s.instances.len());
-        let has = |instance: &usize| !self.on_sheet(*instance, picked).is_empty();
-        if has(&shown) {
-            return shown;
+        let part = Picked {
+            net: None,
+            ..picked.clone()
+        };
+        let net = Picked {
+            part: None,
+            ..picked.clone()
+        };
+        let has = |instance: usize| {
+            [&part, &net].map(|picked| !self.on_sheet(instance, picked).is_empty())
+        };
+        let mut best = (has(shown), shown);
+        for instance in 0..count {
+            let there = has(instance);
+            if there > best.0 {
+                best = (there, instance);
+            }
         }
-        (0..count).find(has).unwrap_or(shown)
+        best.1
     }
 
     /// What a click on the board picks.
@@ -170,7 +199,7 @@ impl Opened {
             };
             if picked.part.is_none() {
                 let part = part.and_then(|part| board.components.get(part));
-                picked.part = part.map(|c| c.designator.clone());
+                picked.part = part.and_then(|c| part_named(&c.designator));
             }
         }
         picked
@@ -194,7 +223,7 @@ impl Opened {
             let schematic = self.design.schematic.as_ref()?;
             let shown = schematic.instances.get(instance)?;
             let symbol = schematic.sheets.get(shown.sheet)?.symbols.get(symbol)?;
-            (!symbol.power).then(|| symbol.designator_in(&shown.path).to_owned())
+            part_named(symbol.designator_in(&shown.path)).filter(|_| !symbol.power)
         });
         Picked { net, part }
     }
@@ -229,6 +258,106 @@ mod tests {
         let owners: Vec<_> = opened.on_sheet(sheet, &picked).into_iter().collect();
         assert_ne!(owners, []);
         assert_eq!(opened.pick_on_sheet(sheet, &owners[..1]).net, Some(net));
+    }
+
+    fn designed(sheets: Vec<ecad_model::schematic::Sheet>) -> Opened {
+        use ecad_model::schematic::Schematic;
+        let mut schematic = Schematic {
+            sheets,
+            ..Schematic::default()
+        };
+        schematic.try_build_instances().unwrap();
+        let mut opened = Opened::default();
+        opened.design.schematic = Some(schematic);
+        opened
+    }
+
+    /// A sheet with these parts, each with one pin on a wire of its own with this net.
+    fn sheet(parts: &[&str], net: &str) -> ecad_model::schematic::Sheet {
+        use ecad_model::geometry::{Point, Text};
+        use ecad_model::schematic::{LabelKind, NetLabel, Pin, SchSymbol, Sheet};
+        let at = |i: usize| Point::new(i as i64 * 10_000_000, 0);
+        let part = |(i, name): (usize, &&str)| SchSymbol {
+            designator: (*name).to_owned(),
+            position: at(i),
+            pins: vec![Pin {
+                number: "1".to_owned(),
+                position: at(i),
+                ..Pin::default()
+            }],
+            ..SchSymbol::default()
+        };
+        let label = |i| NetLabel::new(LabelKind::Global, Text::new(net, at(i)));
+        Sheet {
+            symbols: parts.iter().enumerate().map(part).collect(),
+            labels: (0..parts.len()).map(label).collect(),
+            ..Sheet::default()
+        }
+    }
+
+    #[test]
+    fn a_slash_makes_another_net() {
+        // LG-LAB-2.1
+        let mut opened = designed(vec![sheet(&["U1"], "RESET"), sheet(&["U2"], "/RESET")]);
+        let mut board = ecad_model::Board::new(2);
+        board.nets = ["RESET", "/RESET"]
+            .map(ecad_model::board::Net::new)
+            .to_vec();
+        opened.design.board = Some(board);
+        opened.find_nets();
+        assert_eq!(opened.nets.keys().collect::<Vec<_>>(), ["/RESET", "RESET"]);
+        let picked = Picked {
+            net: Some("/RESET".to_owned()),
+            part: None,
+        };
+        assert_eq!(
+            opened.board_nets(&picked).into_iter().collect::<Vec<_>>(),
+            [1]
+        );
+        assert_eq!(opened.sheet_with(&picked, 0), 1);
+    }
+
+    #[test]
+    fn a_pad_shows_the_sheet_with_its_part() {
+        // LG-LAB-2.2
+        let sheets = vec![
+            sheet(&["U1"], "GND"),
+            sheet(&["U2"], "GND"),
+            sheet(&["U2"], "VCC"),
+        ];
+        let mut opened = designed(sheets);
+        opened.find_nets();
+        let with = |net: &str, part: &str, shown| {
+            let picked = Picked {
+                net: Some(net.to_owned()),
+                part: Some(part.to_owned()),
+            };
+            opened.sheet_with(&picked, shown)
+        };
+        assert_eq!(with("GND", "U2", 0), 1);
+        assert_eq!(with("VCC", "U2", 1), 2);
+        assert_eq!(with("GND", "J9", 1), 1);
+    }
+
+    #[test]
+    fn parts_without_a_designator_are_not_picked() {
+        // LG-LAB-2.3
+        let mut opened = designed(vec![sheet(&["", "U1"], "GND")]);
+        opened.find_nets();
+        let symbol = |i| [ecad_draw::Owner::Symbol(i)];
+        assert_eq!(opened.pick_on_sheet(0, &symbol(0)).part, None);
+        assert_eq!(
+            opened.pick_on_sheet(0, &symbol(1)).part,
+            Some("U1".to_owned())
+        );
+        let mut board = ecad_model::Board::new(2);
+        board.components = vec![ecad_model::board::Component::default(); 2];
+        opened.design.board = Some(board);
+        let picked = opened.pick_on_board(&[ecad_draw::Owner::Component(0)]);
+        assert_eq!(
+            (picked.part.as_deref(), opened.board_parts(&picked).len()),
+            (None, 0)
+        );
     }
 
     #[test]

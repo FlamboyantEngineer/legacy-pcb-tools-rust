@@ -100,7 +100,7 @@ fn fields(context: Context<'_>, source: &Symbol, symbol: &mut SchSymbol) {
         FieldRole::Reference => Some(symbol.designator.clone()),
         FieldRole::Value => Some(symbol.value.clone()),
         _ if name.eq_ignore_ascii_case("Name") => Some(symbol.value.clone()),
-        _ => symbol.properties.get(name).cloned(),
+        _ => part::property(&symbol.properties, name).cloned(),
     };
     let fields = shown_texts(context, Spot::default(), &source.shown, &values);
     let fields = part::with_kept(fields, symbol);

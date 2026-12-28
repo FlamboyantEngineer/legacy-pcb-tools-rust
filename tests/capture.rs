@@ -341,3 +341,31 @@ fn an_item_that_cannot_be_read_does_not_take_the_page_with_it() {
     assert_eq!(after.symbols.len(), before.symbols.len());
     assert!(after.texts.len() < before.texts.len());
 }
+
+#[test]
+fn a_record_of_a_symbol_that_cannot_be_read_is_told() {
+    // LG-CAPTURE-6.2: the length of a pin's name no longer fits, so the pin is lost and its symbol stays.
+    let whole = bytes("avalon-parts.OLB");
+    let before = read("avalon-parts.OLB");
+    let told = |design: &Design| {
+        let mut notes = design.diagnostics.iter();
+        notes.any(|n| n.code == "orcad.lib.symbol")
+    };
+    assert!(!told(&before));
+    let without_name = |name: &str| {
+        let length = u16::try_from(name.len()).unwrap().to_le_bytes();
+        let name = [&length[..], name.as_bytes(), b"\0"].concat();
+        let at = whole.windows(name.len()).position(|bytes| bytes == name);
+        let at = at.unwrap();
+        let mut data = whole.clone();
+        data[at..at + 2].fill(0xFF);
+        read_any("cut.OLB", &data).unwrap()
+    };
+    for (symbol, name) in [(3, "Standby"), (4, "CONFIG_PI"), (12, "IN_A1"), (13, "RC7")] {
+        let design = without_name(name);
+        assert_eq!(design.symbols.len(), before.symbols.len());
+        let pins = |design: &Design| design.symbols[symbol].pins.len();
+        assert_eq!(pins(&design) + 1, pins(&before), "{name}");
+        assert!(told(&design), "{name}");
+    }
+}

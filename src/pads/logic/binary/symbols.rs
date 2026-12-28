@@ -140,7 +140,7 @@ impl<'a> Reader<'a, '_> {
         let mut next = record.short_index(66);
         let mut texts = Vec::new();
         while let (true, Some(index)) = (texts.len() < count, next) {
-            let Some(text) = self.pool(pool::TEXTS).get(index, TEXT_LEN) else {
+            let Some(text) = self.pool(pool::TEXTS).linked(index, TEXT_LEN) else {
                 break;
             };
             texts.push(self.text(text, false));
@@ -233,7 +233,7 @@ impl<'a> Reader<'a, '_> {
         let mut labels = Vec::new();
         let mut next = first;
         while let (true, Some(index)) = (labels.len() < MAX_LABELS, next) {
-            let Some(record) = self.pool(pool::TEXTS).get(index, TEXT_LEN) else {
+            let Some(record) = self.pool(pool::TEXTS).linked(index, TEXT_LEN) else {
                 break;
             };
             let text = self.text(record, false);

@@ -1,12 +1,14 @@
 //! Places symbols on a sheet: turns and mirrors them and gives their primitives as shapes of the model.
 
+use std::cell::Cell;
+
 use ecad_model::Point;
 use ecad_model::geometry::{Contour, Dash, Fill, Polygon, Shape, Stroke, Text, normalize_degrees};
 use ecad_model::schematic::{SchGraphic, SchImage};
 
 use super::drawing::{Extent, FARTHEST, Figure, Inside, Primitive, Spot};
 use super::lettering::{self, Purpose};
-use super::library::Library;
+use super::part::Context;
 use super::picture;
 
 /// Nanometres in a unit of the file, a hundredth of an inch.
@@ -108,17 +110,60 @@ pub(super) struct Drawn {
     pub lost_images: usize,
 }
 
+/// Most bytes that the drawings, pins and properties of all placed items take, 256 MiB. Each item has a copy of its
+/// symbol, so that a small file could ask for any amount.
+const MAX_COPIED: usize = 1 << 28;
+
+/// What is left for copies of symbols.
+#[derive(Debug)]
+pub(super) struct Budget(Cell<Option<usize>>);
+
+impl Default for Budget {
+    fn default() -> Self {
+        Self(Cell::new(Some(MAX_COPIED)))
+    }
+}
+
+impl Budget {
+    /// Takes what a copy costs. Once there is not enough, nothing more is copied.
+    pub fn spend(&self, bytes: usize) -> bool {
+        self.0
+            .set(self.0.get().and_then(|left| left.checked_sub(bytes)));
+        !self.is_spent()
+    }
+
+    pub fn is_spent(&self) -> bool {
+        self.0.get().is_none()
+    }
+}
+
+/// About how many bytes a primitive takes in the model.
+fn cost(figure: &Figure) -> usize {
+    256 + match figure {
+        Figure::Text { text, .. } => text.len(),
+        Figure::Picture { data, .. } => data.len(),
+        Figure::Polygon(spots) | Figure::Polyline(spots) | Figure::Bezier(spots) => {
+            spots.len().saturating_mul(64)
+        }
+        Figure::Arc(_) => 512,
+        Figure::Rectangle(..) | Figure::Line(..) | Figure::Ellipse(..) => 0,
+    }
+}
+
 /// Draws primitives at their place.
 pub(super) fn draw(
-    library: &Library,
-    paper: Paper,
+    context: Context<'_>,
     placement: &Placement,
     primitives: &[Primitive],
     color: u32,
 ) -> Drawn {
+    let (library, paper) = (context.library, context.paper);
     let mut drawn = Drawn::default();
     let point = |spot: Spot| paper.point(placement.spot(spot));
     for primitive in primitives {
+        if !context.cache.budget.spend(cost(&primitive.figure)) {
+            break;
+        }
         match &primitive.figure {
             Figure::Text {
                 corners,

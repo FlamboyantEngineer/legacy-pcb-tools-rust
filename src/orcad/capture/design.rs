@@ -5,7 +5,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use ecad_model::geometry::{Point, Size, Text};
 use ecad_model::schematic::{
-    LabelKind, NetLabel, NetRules, SchSymbol, Schematic, Sheet, SheetSymbol, UnitBody, Wire,
+    FieldRole, LabelKind, NetLabel, NetRules, SchSymbol, Schematic, Sheet, SheetSymbol, UnitBody,
+    Wire,
 };
 use ecad_model::{Diagnostic, SourceFormat};
 
@@ -33,7 +34,18 @@ pub(super) fn schematic(source: &Source, notes: &mut Notes) -> Option<Schematic>
     for page in source.folders.iter().flat_map(|f| &f.pages) {
         spelling.learn(page);
     }
-    for name in &spelling.varied {
+    // The names on the pages go before those of pins that nobody sees.
+    for part in source
+        .folders
+        .iter()
+        .flat_map(|f| &f.pages)
+        .flat_map(|p| &p.parts)
+    {
+        for name in part::hidden_supplies(&source.cache, part) {
+            spelling.add(name);
+        }
+    }
+    for name in spelling.varied() {
         let text = "Names that differ only in upper and lower case are one net. They are written in one way here.";
         notes.add(Diagnostic::info("orcad.sch.letter-case", text), name);
     }
@@ -90,7 +102,12 @@ pub(super) fn schematic(source: &Source, notes: &mut Notes) -> Option<Schematic>
         notes.add(note, "");
         return Some(schematic);
     }
-    annotate(&mut schematic, source, &origins);
+    let uses = Uses {
+        source,
+        scopes: &scopes,
+        spelling: &spelling,
+    };
+    uses.annotate(&mut schematic, &origins, notes);
     Some(schematic)
 }
 
@@ -314,63 +331,109 @@ fn overview(folder: &Folder, spelling: &Spelling, turned: Option<&BTreeSet<Strin
     sheet
 }
 
-/// Gives the parts of pages that are used several times the designator and the unit of each use.
-fn annotate(schematic: &mut Schematic, source: &Source, origins: &[(usize, Option<usize>)]) {
-    let Some(root) = &source.occurrences else {
-        return;
-    };
-    let mut uses = vec![0_usize; schematic.sheets.len()];
-    for instance in &schematic.instances {
-        if let Some(count) = uses.get_mut(instance.sheet) {
-            *count += 1;
-        }
-    }
-    let mut scopes: Vec<Option<&Scope>> = Vec::new();
-    let mut found = Vec::new();
-    for instance in &schematic.instances {
-        let above = instance.parent.and_then(|p| schematic.instances.get(p));
-        let scope = match (above, instance.parent.and_then(|p| scopes.get(p))) {
-            (Some(above), Some(scope)) => {
-                let is_block = origins
-                    .get(above.sheet)
-                    .is_some_and(|(_, page)| page.is_some());
-                let boxes = schematic.sheets.get(above.sheet).map(|s| &s.sheet_symbols);
-                let placed = boxes.and_then(|b| b.get(instance.symbol?));
-                let id = placed.and_then(|s| s.uid.as_ref()?.parse::<u32>().ok());
-                match (is_block, scope, id) {
-                    (true, Some(scope), Some(id)) => scope.items.get(&id).map(|i| &i.inner),
-                    (true, _, _) => None,
-                    (false, scope, _) => *scope,
-                }
+/// What the uses of pages are read with.
+struct Uses<'a> {
+    source: &'a Source,
+    /// The first use of each folder.
+    scopes: &'a HashMap<usize, &'a Scope>,
+    spelling: &'a Spelling,
+}
+
+impl Uses<'_> {
+    /// Gives the parts of pages that are used several times the designator and the unit of each use.
+    fn annotate(
+        &self,
+        schematic: &mut Schematic,
+        origins: &[(usize, Option<usize>)],
+        notes: &mut Notes,
+    ) {
+        let source = self.source;
+        let Some(root) = &source.occurrences else {
+            return;
+        };
+        let mut uses = vec![0_usize; schematic.sheets.len()];
+        for instance in &schematic.instances {
+            if let Some(count) = uses.get_mut(instance.sheet) {
+                *count += 1;
             }
-            _ => Some(root),
-        };
-        scopes.push(scope);
-        let is_repeated = uses.get(instance.sheet).is_some_and(|u| *u > 1);
-        if let Some(scope) = scope.filter(|_| is_repeated && found.len() < MAX_USES) {
-            found.push((instance.sheet, instance.path.clone(), scope));
         }
-    }
-    for (index, path, scope) in found {
-        let page = origins
-            .get(index)
-            .and_then(|(folder, page)| source.folders.get(*folder)?.pages.get((*page)?));
-        let (Some(page), Some(sheet)) = (page, schematic.sheets.get_mut(index)) else {
-            continue;
-        };
-        let mut symbols = sheet.symbols.iter_mut();
-        for part in &page.parts {
-            let id = part.id.to_string();
-            let symbol = symbols.find(|s| s.uid.as_deref() == Some(&id));
-            if let (Some(symbol), Some(item)) = (symbol, scope.items.get(&part.id)) {
-                use_part(context(source, page), part, item, &path, symbol);
+        let mut scopes: Vec<Option<&Scope>> = Vec::new();
+        let mut found = Vec::new();
+        for instance in &schematic.instances {
+            let above = instance.parent.and_then(|p| schematic.instances.get(p));
+            let scope = match (above, instance.parent.and_then(|p| scopes.get(p))) {
+                (Some(above), Some(scope)) => {
+                    let is_block = origins
+                        .get(above.sheet)
+                        .is_some_and(|(_, page)| page.is_some());
+                    let boxes = schematic.sheets.get(above.sheet).map(|s| &s.sheet_symbols);
+                    let placed = boxes.and_then(|b| b.get(instance.symbol?));
+                    let id = placed.and_then(|s| s.uid.as_ref()?.parse::<u32>().ok());
+                    match (is_block, scope, id) {
+                        (true, Some(scope), Some(id)) => scope.items.get(&id).map(|i| &i.inner),
+                        (true, _, _) => None,
+                        (false, scope, _) => *scope,
+                    }
+                }
+                _ => Some(root),
+            };
+            scopes.push(scope);
+            let is_repeated = uses.get(instance.sheet).is_some_and(|u| *u > 1);
+            if let Some(scope) = scope.filter(|_| is_repeated && found.len() < MAX_USES) {
+                found.push((instance.sheet, instance.path.clone(), scope));
+            }
+        }
+        for (index, path, scope) in found {
+            let origin = origins.get(index);
+            let first = origin.and_then(|(folder, _)| self.scopes.get(folder));
+            let page =
+                origin.and_then(|(folder, page)| source.folders.get(*folder)?.pages.get((*page)?));
+            let (Some(page), Some(sheet)) = (page, schematic.sheets.get_mut(index)) else {
+                continue;
+            };
+            let mut symbols = sheet.symbols.iter_mut();
+            for part in &page.parts {
+                let id = part.id.to_string();
+                let symbol = symbols.find(|s| s.uid.as_deref() == Some(&id));
+                if let (Some(symbol), Some(item)) = (symbol, scope.items.get(&part.id)) {
+                    let context = context(source, page);
+                    use_part((context, self.spelling), part, item, &path, symbol);
+                    if differs(
+                        part,
+                        item,
+                        first.and_then(|scope| scope.items.get(&part.id)),
+                    ) {
+                        let text = "Parts have other values or properties where their page is used again. Those of the first \
+                                use are shown.";
+                        let note = Diagnostic::info("orcad.sch.use-values", text);
+                        notes.add(note, &item.reference);
+                    }
+                }
             }
         }
     }
 }
 
+/// Whether a part has another value or property in this use than in the first one, besides its designator.
+fn differs(part: &Part, item: &Occurrence, first: Option<&Occurrence>) -> bool {
+    let of_first = first.map_or(&[][..], |first| &first.properties);
+    let own = |name: &str| {
+        if name.eq_ignore_ascii_case("Value") {
+            return Some(part.value.as_str());
+        }
+        find(&part.properties, name)
+    };
+    let mut names = item.properties.iter().chain(of_first).map(|(name, _)| name);
+    names.any(|name| {
+        let is_designator = part::role(name) == FieldRole::Reference;
+        let [here, there] = [&item.properties[..], of_first]
+            .map(|all| find(all, name).or_else(|| own(name)).unwrap_or_default());
+        !is_designator && !name.eq_ignore_ascii_case("Designator") && here != there
+    })
+}
+
 fn use_part(
-    context: Context<'_>,
+    (context, spelling): (Context<'_>, &Spelling),
     part: &Part,
     item: &Occurrence,
     path: &str,
@@ -391,7 +454,7 @@ fn use_part(
     if symbol.other_units.iter().all(|u| u.unit != number) {
         let mut other = part.clone();
         other.unit = unit;
-        let body = part::placed(context, &other).symbol;
+        let body = part::placed(context, &other, spelling).symbol;
         symbol.other_units.push(UnitBody {
             unit: number,
             graphics: body.graphics,
@@ -579,6 +642,54 @@ mod tests {
         let paths = schematic.instances.iter().filter(|i| i.sheet == 1);
         let names: Vec<_> = paths.map(|i| symbol.designator_in(&i.path)).collect();
         assert_eq!(names, ["R1", "R2"]);
+    }
+
+    #[test]
+    fn values_of_another_use_are_told() {
+        // LG-CAPTURE-4.10
+        let blocks = [5, 6].map(|id| block(id, "EN", Spot::new(i64::from(id) * 300, 0)));
+        let top = Page {
+            blocks: blocks.to_vec(),
+            ..page("P1")
+        };
+        let child = Page {
+            parts: vec![Part {
+                id: 9,
+                value: "10k".to_owned(),
+                ..Part::default()
+            }],
+            ..page("P2")
+        };
+        let mut source = design(top, vec![child]);
+        let used = |reference: &str, value: &str| {
+            let properties = [("Value", value), ("Part Reference", reference)];
+            let part = Occurrence {
+                reference: reference.to_owned(),
+                properties: properties
+                    .map(|(n, v)| (n.to_owned(), v.to_owned()))
+                    .to_vec(),
+                ..Occurrence::default()
+            };
+            Occurrence {
+                folder: "CHILD".to_owned(),
+                inner: Scope {
+                    items: HashMap::from([(9, part)]),
+                },
+                ..Occurrence::default()
+            }
+        };
+        let mut told = |second: &str| {
+            source.occurrences = Some(Scope {
+                items: HashMap::from([(5, used("R1", "10k")), (6, used("R2", second))]),
+            });
+            let mut notes = Notes::default();
+            schematic(&source, &mut notes).unwrap();
+            let notes = notes.finish();
+            let told = notes.iter().find(|n| n.code == "orcad.sch.use-values");
+            told.map(|note| note.items.clone())
+        };
+        assert_eq!(told("10k"), None);
+        assert_eq!(told("22k"), Some(vec!["R2".to_owned()]));
     }
 
     #[test]

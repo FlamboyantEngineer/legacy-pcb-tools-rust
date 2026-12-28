@@ -12,10 +12,8 @@ use crate::eagle::tree::Node;
 const MOST_TECHNOLOGIES: usize = 256;
 
 /// A library of a schematic or a library file.
-pub(super) fn library(record: &Record<'_>) -> Node {
+pub(super) fn library(record: &Record<'_>, name: &str) -> Node {
     let (sets, symbols, packages) = (record.group(0), record.group(1), record.group(2));
-    let sections = [sets, symbols, packages].into_iter().flatten();
-    let name = sections.map(|s| s.text(16)).find(|n| !n.is_empty());
     let packages: Vec<_> = packages.iter().flat_map(|s| s.all(Kind::Package)).collect();
     let symbols: Vec<_> = symbols.iter().flat_map(|s| s.all(Kind::Symbol)).collect();
     let sets = sets.iter().flat_map(|s| s.all(Kind::DeviceSet));
@@ -25,7 +23,7 @@ pub(super) fn library(record: &Record<'_>) -> Node {
     };
     let about = record.group(2).first().map_or("", |s| s.text(10));
     Node::new("library")
-        .with("name", name.unwrap_or_default())
+        .with("name", name)
         .with_children(described(about))
         .with_child(
             Node::new("packages").with_children(packages.iter().map(|p| package(p, p.text(18)))),
@@ -225,6 +223,13 @@ pub(super) struct Technology {
     attributes: Vec<(String, String)>,
 }
 
+/// The name of a library, which each of its lists has.
+pub(super) fn name_of<'r>(record: &'r Record<'_>) -> &'r str {
+    let sections = [0, 1, 2].into_iter().flat_map(|i| record.group(i));
+    let name = sections.map(|s| s.text(16)).find(|n| !n.is_empty());
+    name.unwrap_or_default()
+}
+
 /// The technologies of a device. Their names follow each other, and the last letter of each has its highest bit set. A
 /// name without letters is a byte with this bit alone.
 ///
@@ -265,9 +270,15 @@ fn with_values(text: &str, names: &[&str]) -> Technology {
     Technology {
         name: name.chars().filter_map(without_mark).collect(),
         attributes: values
-            .map(|(name, value)| ((*name).to_owned(), value.to_owned()))
+            .map(|(name, value)| (letters(name), letters(value)))
             .collect(),
     }
+}
+
+/// A text of the list, whose bytes were kept as they are.
+fn letters(text: &str) -> String {
+    let bytes = text.chars().map(|c| u8::try_from(c).unwrap_or(b'?'));
+    crate::text::decode(&bytes.collect::<Vec<u8>>())
 }
 
 fn without_mark(letter: char) -> Option<char> {

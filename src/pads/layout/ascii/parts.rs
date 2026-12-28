@@ -8,7 +8,7 @@ use crate::notes::Notes;
 use crate::pads::layout::model::{JumperKind, Part, TestPoint};
 
 /// A line such as `C{1-99}` stands for at most this many parts.
-const MOST_IN_RANGE: u32 = 1024;
+pub(super) const MOST_IN_RANGE: u32 = 1024;
 
 /// Reads the section with the parts.
 pub(super) fn parts(
