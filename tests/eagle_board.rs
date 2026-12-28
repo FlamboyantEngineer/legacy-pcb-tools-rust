@@ -373,7 +373,7 @@ fn a_bad_extent_never_makes_a_through_via() {
     .read();
     assert_eq!(codes(&design), ["eagle.pcb.via-without-layers"]);
     assert_eq!(design.diagnostics[0].items, ["1-X", "2-2", "8-16", "0-16"]);
-    assert!(design.board.unwrap().vias.is_empty());
+    assert_eq!(design.board.unwrap().vias, []);
 }
 
 #[test]
