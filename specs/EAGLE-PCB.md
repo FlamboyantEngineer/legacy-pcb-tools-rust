@@ -9,6 +9,8 @@ What the elements of a `.brd` file and the packages of a `.lbr` file become in t
 ## LG-EPCB-2 Layers
 
 - **2.1** The rule `layerSetup` lists the copper layers, such as `(1*16)` or `(1+2*15+16)`; numbers next to a square bracket are depths of blind vias. A layer that a signal has copper on counts too. The first is `Copper(0)`, the last the bottom, and the others are inner layers in between.
+  The ends of a blind or buried via count too when no layer setup is given, even when neither has a wire or pour.
+  Konium Designer also reads the two numbers of a via extent as evidence for the copper layers.
 - **2.2** The other layers are:
 
 | EAGLE | Model |
@@ -32,6 +34,7 @@ What the elements of a `.brd` file and the packages of a `.lbr` file become in t
 ## LG-EPCB-3 Parts
 
 - **3.1** An element places a package of its library. The library is found by its name and, for managed ones, its address (`urn`).
+  A reference without an address prefers the local package, even when a managed library with that name came first.
 - **3.2** `rot` is `S` for spin, `M` for mirrored and the angle. A mirrored part is turned first and mirrored left to right after that. It is on the bottom, and its rotation in the model is 180° less the angle.
 - **3.3** The layers of a mirrored part change sides. Copper layer n becomes 17 − n.
 - **3.4** The attributes are properties, beside the description of the package without its HTML, the name and address of the 3D package and the address of the library. A 3D package has no file, so there is no model.
@@ -45,6 +48,8 @@ What the elements of a `.brd` file and the packages of a `.lbr` file become in t
 - **4.4** An SMD has rounded corners by its roundness or by the rules, whichever is more.
 - **4.5** Solder mask openings are larger than the pad and stencil openings smaller, by a share of the shorter side inside limits. `stop="no"` and `cream="no"` close them.
 - **4.6** A via up to the drill `mlViaStopLimit` is covered by the mask, unless it has `alwaysstop`. A via has the copper layers of its extent.
+  An explicit extent must give two distinct layer numbers in 1 to 16 and reach at least two active layers.
+  A damaged extent does not stand for a through via. Only an absent extent defaults to through.
 - **4.7** A free hole is not plated.
 
 ## LG-EPCB-5 Drawings
@@ -93,7 +98,7 @@ The codes start with `eagle.pcb.` for a board and `eagle.lib.` for a library.
 | `layer-missing` | warning | A drawing is on a copper layer that the board does not have |
 | `polygon-without-area` | warning | A polygon has too few corners |
 | `package-missing`, `pad-missing` | warning | A reference leads nowhere |
-| `via-without-layers` | warning | None of the layers of a via exist |
+| `via-without-layers` | warning | A via has an invalid extent or reaches fewer than two copper layers |
 
 ## How it was checked
 

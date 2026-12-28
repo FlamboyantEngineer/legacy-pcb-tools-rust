@@ -15,13 +15,13 @@ const HEADER: &str = "*PADS-LIBRARY-PCB-DECALS";
 
 /// Whether the bytes start like a library of decals.
 pub(super) fn is_library(bytes: &[u8]) -> bool {
-    let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-    text.trim_ascii_start().starts_with(HEADER.as_bytes())
+    crate::text::start(bytes).starts_with(HEADER.as_bytes())
 }
 
 /// Reads the decals of a library.
 pub(super) fn read(bytes: &[u8]) -> Layout {
-    let text = crate::text::decode(bytes);
+    let mut notes = crate::notes::Notes::default();
+    let text = crate::pads::codepage::text(bytes, "pads.pcb.code-page", &mut notes);
     let all: Vec<&str> = text.lines().collect();
     let (head, rest) = all.split_first().unwrap_or((&"", &[]));
     let version = head.trim().trim_matches('*');
@@ -40,10 +40,14 @@ pub(super) fn read(bytes: &[u8]) -> Layout {
         version: version
             .unwrap_or_default()
             .trim_start_matches(['-', 'V'])
+            .split('-')
+            .next()
+            .unwrap_or_default()
             .to_owned(),
         program: "PADS Layout".to_owned(),
         copper: 2,
         decals,
+        notes,
         ..Layout::default()
     }
 }

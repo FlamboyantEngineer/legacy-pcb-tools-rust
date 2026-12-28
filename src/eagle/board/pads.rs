@@ -5,7 +5,7 @@ use ecad_model::geometry::{Coord, Point, Size};
 use ecad_model::layer::{Layer, LayerSpan, Side};
 
 use super::builder::{Builder, Owner};
-use super::layers::Place;
+use super::layers::{Place, extent};
 use super::rules::Form;
 use super::turn::Turn;
 use super::values::{coordinate, length, number, point, yes};
@@ -130,15 +130,12 @@ impl Builder<'_> {
 
     /// A via of a signal.
     pub fn via(&mut self, node: &Node, owner: &Owner) {
-        let extent = node.attr("extent").and_then(|e| e.split_once('-'));
-        let numbers =
-            extent.and_then(|(a, b)| Some((a.trim().parse().ok()?, b.trim().parse().ok()?)));
-        let (first, last) = numbers.unwrap_or((1, 16));
-        let Some([from, to]) = self.layers.span(first, last) else {
+        let span = extent(node).and_then(|[first, last]| self.layers.span(first, last));
+        let Some([from, to]) = span else {
             self.warn(
                 "via-without-layers",
-                "A via between layers that the board does not have was left out.",
-                format!("{first}-{last}"),
+                "A via without two valid copper layers was left out.",
+                node.attr("extent").unwrap_or_default(),
             );
             return;
         };

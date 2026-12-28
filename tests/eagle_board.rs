@@ -312,6 +312,51 @@ fn signals_join_pads_tracks_and_vias() {
 }
 
 #[test]
+fn vias_can_be_the_only_evidence_of_inner_layers() {
+    // LG-EPCB-2.1, LG-EPCB-4.6
+    let board = Sample {
+        signals: r#"<signal name="VCC">
+            <via x="2" y="3" drill="0.2" extent="1-2"/>
+            <via x="5" y="4" drill="0.2" extent="15-2"/>
+            <via x="8" y="5" drill="0.2" extent="15-16"/>
+            <via x="9" y="8" drill="0.2"/></signal>"#,
+        ..Sample::default()
+    }
+    .board();
+    assert_eq!(board.copper_layer_count, 4);
+    let [top, buried, bottom, through] = &board.vias[..] else {
+        panic!("{} vias", board.vias.len());
+    };
+    assert_eq!(top.span.from, Layer::TOP_COPPER);
+    assert_eq!(top.span.to, Layer::Copper(1));
+    assert_eq!(buried.span.from, top.span.to);
+    assert_eq!(buried.span.to, Layer::Copper(2));
+    assert_eq!(buried.mask, [ViaMask::Covered; 2]);
+    assert_eq!(bottom.span.from, buried.span.to);
+    assert_eq!(bottom.span.to, Layer::BOTTOM_COPPER);
+    assert_eq!(through.span, LayerSpan::THROUGH);
+    assert!(board.vias.iter().all(|v| v.net == Some(0)));
+}
+
+#[test]
+fn a_bad_extent_never_makes_a_through_via() {
+    // LG-EPCB-4.6, LG-CORE-1.5
+    let design = Sample {
+        before_elements: RULES,
+        signals: r#"<signal name="N">
+            <via x="1" y="1" drill="0.2" extent="1-X"/>
+            <via x="2" y="1" drill="0.2" extent="2-2"/>
+            <via x="3" y="1" drill="0.2" extent="8-16"/>
+            <via x="4" y="1" drill="0.2" extent="0-16"/></signal>"#,
+        ..Sample::default()
+    }
+    .read();
+    assert_eq!(codes(&design), ["eagle.pcb.via-without-layers"]);
+    assert_eq!(design.diagnostics[0].items, ["1-X", "2-2", "8-16", "0-16"]);
+    assert!(design.board.unwrap().vias.is_empty());
+}
+
+#[test]
 fn a_pour_has_settings_and_no_copper() {
     // LG-EPCB-7.2, LG-EPCB-7.3
     let design = routed();
@@ -474,6 +519,22 @@ fn managed_libraries_are_told_apart_by_their_address() {
 }
 
 #[test]
+fn a_local_package_wins_over_a_cloud_package_of_the_same_name() {
+    // LG-EPCB-3.1, LG-EPCB-7.1
+    let cloud = PACKAGE.replace("name=\"parts\"", "name=\"parts\" urn=\"urn:other\"");
+    let cloud = cloud.replace("dx=\"1\"", "dx=\"3\"");
+    let file = format!(
+        r#"<eagle><drawing><board><libraries>{cloud}{PACKAGE}</libraries>
+        <elements><element name="U1" library="parts" package="DUO"/></elements>
+        <signals><signal name="A"><contactref element="U1" pad="1"/></signal></signals>
+        </board></drawing></eagle>"#
+    );
+    let board = read_any("a.brd", file.as_bytes()).unwrap().board.unwrap();
+    assert_eq!(board.pads[0].size.width, 1_000_000);
+    assert_eq!(board.pads[0].net, Some(0));
+}
+
+#[test]
 fn a_library_gives_its_footprints() {
     // LG-EPCB-9.1
     let xml = format!(
@@ -553,9 +614,30 @@ fn tracks_of_a_binary_board_end_on_its_pads() {
 }
 
 #[test]
+fn only_the_kind_inside_the_drawing_counts() {
+    // LG-EAGLE-1.2, LG-CORE-1.1
+    let sheet = b"<eagle><!-- <board/> --><drawing><schematic><libraries><library/>\
+                  </libraries></schematic></drawing></eagle>";
+    assert_eq!(identify("x.brd", sheet), Some(FileKind::EagleSchematic));
+    let library = b"<eagle><drawing><library><description><![CDATA[<board/>]]></description>\
+                    </library></drawing></eagle>";
+    assert_eq!(identify("x.sch", library), Some(FileKind::EagleLibrary));
+    let foreign = b"<other><eagle><drawing><board/></drawing></eagle></other>";
+    assert_eq!(identify("x.brd", foreign), None);
+    assert_eq!(read_any("x.brd", foreign).unwrap_err(), Error::UnknownFormat);
+    let prologue = " ".repeat(5000);
+    let board = format!("<!--{prologue}--><eagle><drawing><board/></drawing></eagle>");
+    assert_eq!(identify("x", board.as_bytes()), Some(FileKind::EagleBoard));
+}
+
+#[test]
 fn a_file_without_a_drawing_is_an_error() {
     // LG-EAGLE-1.4
     let read = |xml: &str| read_any("a.brd", xml.as_bytes()).unwrap_err();
+    assert!(matches!(
+        read("<eagle><drawing><boardname/></drawing></eagle>"),
+        Error::Damaged(_)
+    ));
     assert!(matches!(read("<eagle version=\"9\"/>"), Error::Damaged(_)));
     assert!(matches!(
         read("<eagle version=\"9\"><drawing>"),

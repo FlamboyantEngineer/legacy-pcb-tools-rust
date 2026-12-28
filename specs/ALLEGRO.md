@@ -63,6 +63,8 @@ some items.
   subclass is a mechanical layer with the name `CLASS/SUBCLASS`.
 - **LG-ALLEGRO-2.5** The cross-section gives the thickness, material and dielectric values of the layers. The sum is the
   thickness of the board. Before 17.2 it is in data blocks of type 0x518 with texts, from then on in table 0x10.
+  A text thickness is in metres unless a unit follows, with or without a space. Recognised units include mils, inches,
+  centimetres, millimetres and micrometres. A number with an unknown unit contributes no thickness.
 
 ### 3. Parts
 

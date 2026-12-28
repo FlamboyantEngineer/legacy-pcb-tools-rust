@@ -109,6 +109,42 @@ fn a_board_is_known_by_its_first_line() {
     assert!(codes(&design).contains(&"pads.pcb.no-outline"));
 }
 
+#[test]
+fn the_layout_code_page_applies_to_routed_net_names() {
+    // LG-PPCB-1.1, LG-PPCB-1.3, LG-PPCB-5.1
+    let bytes = b"\xEF\xBB\xBF\r\n !PADS-POWERPCB-V9.5-METRIC-CP1251! DESIGN\n\
+                  *ROUTE*\n*SIGNAL* \xD0\xE5\xE7 0 -2\nU1.1 U2.1\n\
+                  0 0 1 0.2 1280\n5 0 65 0.2 1280\n*END*\n";
+    assert_eq!(identify("x.asc", bytes), Some(FileKind::PadsLayout));
+    let design = read_any("x.asc", bytes).unwrap();
+    assert_eq!(design.source.version.as_deref(), Some("9.5"));
+    let board = design.board.unwrap();
+    assert_eq!(board.nets[0].name, "Рез");
+    assert_eq!(board.tracks[0].net, Some(0));
+    assert_eq!(board.tracks[0].width, 200_000);
+}
+
+#[test]
+fn decal_library_version_ignores_preamble_and_encoding() {
+    // LG-PPCB-1.1, LG-PPCB-7.1
+    let data = b"\r\n *PADS-LIBRARY-PCB-DECALS-V9-CP1252*\n*END*\n";
+    let design = read_any("a.d", data).unwrap();
+    assert_eq!(design.source.version.as_deref(), Some("9"));
+    assert!(design.board.is_none());
+}
+
+#[test]
+fn an_explicit_encoding_wins_over_a_utf8_guess() {
+    // LG-PPCB-1.1, LG-CORE-1.4
+    let name = |page| {
+        let file = format!("!PADS-POWERPCB-V9.5-MM-CP{page}!\n*NET*\n*SIGNAL* µ\n*END*\n");
+        let design = read_any("a.asc", file.as_bytes()).unwrap();
+        design.board.unwrap().nets[0].name.clone()
+    };
+    assert_eq!(name(1252), "Âµ");
+    assert_eq!(name(65001), "µ");
+}
+
 // LG-PPCB-1.2, LG-PPCB-1.3
 #[test]
 fn units_come_from_the_first_line() {

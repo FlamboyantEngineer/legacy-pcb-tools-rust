@@ -8,8 +8,10 @@ EAGLE has two containers. Version 6 and later write XML after a public document 
 
 - **1.1** An XML file becomes a tree of elements with their attributes and texts. A document type is allowed and not fetched.
 - **1.2** The kind of a file follows from its content, whatever its name is: `<board>`, `<schematic>` or `<library>` in XML, and the record 0x1B, 0x14 or 0x15 after the layers of a binary file.
+  As in EDA Format Converter, the XML kind is the child of the drawing in the EAGLE document. Comments, descriptions,
+  names that only start the same and embedded libraries do not name the kind. Another root is another format.
 - **1.3** The design has the generator `EAGLE` and the version that the file names.
-- **1.4** A file without a drawing, or whose XML does not parse, is an `Error::Damaged`. A binary file of another version than 3 to 5 is an `Error::UnsupportedVersion`.
+- **1.4** A file without a board, schematic or library in its drawing, or whose XML does not parse, is an `Error::Damaged`. A binary file of another version than 3 to 5 is an `Error::UnsupportedVersion`.
 - **1.5** Damaged bytes never panic. Elements deeper than 32 levels and records deeper than 12 are left out.
 
 ## LG-EAGLE-2 Binary: the stream

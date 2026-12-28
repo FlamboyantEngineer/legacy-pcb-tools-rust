@@ -104,8 +104,7 @@ pub fn may_be_design(path: &str, start: &[u8]) -> bool {
     if !has_design_name(path) {
         return false;
     }
-    let text = start.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(start);
-    let text = text.trim_ascii_start();
+    let text = crate::text::start(start);
     let is_pads_text = text.starts_with(b"!PADS-") || text.starts_with(b"*PADS-");
     match extension(path).as_str() {
         // Only the text files of PADS have these names.

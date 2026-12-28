@@ -102,7 +102,9 @@ PDF files of their projects.
   from the net number of each wire.
 - **LG-CAPTURE-4.5** A bus gives names to its lines.
 - **LG-CAPTURE-4.6** A name that is written in several ways is one net. It is told once and written in one way.
-- **LG-CAPTURE-4.7** Bus ranges are written with two dots.
+- **LG-CAPTURE-4.7** Bus ranges are written with two dots. As in Konium Designer's Capture importer, the ranges
+  `[7:0]`, `[7-0]` and `[7..0]` agree before names are compared, including on ports, connectors and supplies.
+  Reversing the order of the two numbers changes the range.
 - **LG-CAPTURE-4.8** A block is a sheet symbol for the page of its folder. A block whose pages are in another file is
   told.
 - **LG-CAPTURE-4.9** A folder with several pages behind a block gets a sheet that joins them: a box for each page.

@@ -82,17 +82,25 @@ impl Node {
     }
 }
 
-/// Reads the XML.
-pub(super) fn parse(bytes: &[u8]) -> Result<Node, Error> {
-    let source = text::decode(bytes);
+/// The document for identifying the kind or reading the drawing.
+pub(super) fn document(source: &str) -> Result<roxmltree::Document<'_>, Error> {
     let options = roxmltree::ParsingOptions {
         // Every EAGLE file names its document type.
         allow_dtd: true,
         ..roxmltree::ParsingOptions::default()
     };
-    let document = roxmltree::Document::parse_with_options(&source, options)
+    let document = roxmltree::Document::parse_with_options(source, options)
         .map_err(|e| Error::damaged(format!("the XML of the EAGLE file, {e}")))?;
-    Ok(node(document.root_element(), 0))
+    if !document.root_element().has_tag_name("eagle") {
+        return Err(Error::UnknownFormat);
+    }
+    Ok(document)
+}
+
+/// Reads the XML.
+pub(super) fn parse(bytes: &[u8]) -> Result<Node, Error> {
+    let source = text::decode(bytes);
+    Ok(node(document(&source)?.root_element(), 0))
 }
 
 /// Elements deeper than this are left out. A file of EAGLE has 11 levels.

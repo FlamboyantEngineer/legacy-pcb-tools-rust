@@ -11,24 +11,26 @@ use crate::notes::Notes;
 use crate::{Error, FileKind};
 use tree::Node;
 
+/// A cheap filter before asking the XML parser about the root. The prologue can be long.
+pub(crate) fn may_be_xml(bytes: &[u8]) -> bool {
+    let text = crate::text::start(bytes);
+    text.starts_with(b"<") && text.windows(6).any(|w| w == b"<eagle")
+}
+
 /// What the file is, if it is one of EAGLE.
 pub(crate) fn identify(bytes: &[u8]) -> Option<FileKind> {
-    if let Some(kind) = binary::identify(bytes) {
-        return Some(kind);
+    if !may_be_xml(bytes) {
+        return binary::identify(bytes);
     }
-    let head = bytes.get(..bytes.len().min(4096)).unwrap_or_default();
-    let is_eagle = head.windows(6).any(|w| w == b"<eagle");
-    if !is_eagle {
-        return None;
-    }
-    let holds = |tag: &[u8]| bytes.windows(tag.len()).any(|w| w == tag);
-    // Boards and schematics have libraries inside.
-    Some(if holds(b"<board") {
-        FileKind::EagleBoard
-    } else if holds(b"<schematic") {
-        FileKind::EagleSchematic
-    } else {
-        FileKind::EagleLibrary
+    let source = crate::text::decode(bytes);
+    let document = tree::document(&source).ok()?;
+    let root = document.root_element();
+    let drawing = root.children().find(|n| n.has_tag_name("drawing"))?;
+    drawing.children().find_map(|n| match n.tag_name().name() {
+        "board" => Some(FileKind::EagleBoard),
+        "schematic" => Some(FileKind::EagleSchematic),
+        "library" => Some(FileKind::EagleLibrary),
+        _ => None,
     })
 }
 
@@ -42,6 +44,10 @@ pub(crate) fn read(file_name: &str, bytes: &[u8]) -> Result<Design, Error> {
     let drawing = root
         .child("drawing")
         .ok_or_else(|| Error::damaged("the EAGLE file has no drawing"))?;
+    let kinds = ["board", "schematic", "library"];
+    if !kinds.iter().any(|kind| drawing.child(kind).is_some()) {
+        return Err(Error::damaged("the EAGLE drawing has no design or library"));
+    }
     let mut design = Design::new(SourceFormat::Eagle, file_name);
     design.source.generator = Some("EAGLE".to_owned());
     design.source.version = root.attr("version").map(str::to_owned);

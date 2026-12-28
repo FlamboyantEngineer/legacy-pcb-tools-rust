@@ -73,12 +73,12 @@ impl Layers {
         })
     }
 
-    /// The outermost copper layers that a via from `first` to `last` has.
+    /// The outermost copper layers reached by a via. A single land cannot join two layers.
     pub fn span(&self, first: u8, last: u8) -> Option<[Layer; 2]> {
         let (first, last) = (first.min(last), first.max(last));
         let mut inside = self.copper.iter().filter(|n| (first..=last).contains(*n));
         let from = *inside.next()?;
-        let to = inside.next_back().copied().unwrap_or(from);
+        let to = *inside.next_back()?;
         Some([self.copper_layer(from)?, self.copper_layer(to)?])
     }
 
@@ -199,14 +199,33 @@ pub(super) fn setup_layers(setup: &str) -> Vec<(u8, Option<char>)> {
     layers
 }
 
-/// The copper layers that signals have wires and areas on.
-pub(super) fn copper_of_signals(board: &Node) -> BTreeSet<u8> {
-    let items = board.list("signals").flat_map(|s| &s.children);
-    let drawn = items.filter(|i| matches!(i.name.as_str(), "wire" | "polygon"));
-    drawn
-        .map(values::layer)
-        .filter(|n| *n <= LAST_COPPER)
-        .collect()
+/// The layer numbers of a via in EAGLE, before mapping them to the board's active layers.
+pub(super) fn extent(via: &Node) -> Option<[u8; 2]> {
+    let (start, end) = via.attr("extent").unwrap_or("1-16").split_once('-')?;
+    let active = |n: &u8| (1..=LAST_COPPER).contains(n);
+    let layer = |s: &str| s.trim().parse().ok().filter(active);
+    let (from, to) = (layer(start)?, layer(end)?);
+    (from != to).then_some([from, to])
+}
+
+/// A via may be the only evidence of an inner layer in a file without a layer setup.
+pub(super) fn copper_of_signals(board: &Node, setup: &str) -> BTreeSet<u8> {
+    let infer = setup.trim().is_empty();
+    let mut layers = BTreeSet::new();
+    for item in board.list("signals").flat_map(|s| &s.children) {
+        match item.name.as_str() {
+            "wire" | "polygon" => {
+                layers.insert(values::layer(item));
+            }
+            "via" if infer => {
+                if let Some(numbers) = extent(item) {
+                    layers.extend(numbers);
+                }
+            }
+            _ => {}
+        }
+    }
+    layers
 }
 
 #[cfg(test)]

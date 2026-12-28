@@ -50,8 +50,7 @@ const SECTIONS: [&str; 20] = [
 
 /// Whether a file starts like a board in the text form.
 pub(super) fn is_ascii(bytes: &[u8]) -> bool {
-    let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-    text.trim_ascii_start().starts_with(HEADER.as_bytes())
+    crate::text::start(bytes).starts_with(HEADER.as_bytes())
 }
 
 /// The note for a line that has no known meaning at its place.
@@ -72,7 +71,8 @@ fn no_copper() -> Diagnostic {
 
 /// Reads a board in the text form.
 pub(super) fn read(bytes: &[u8]) -> Result<Layout, Error> {
-    let text = crate::text::decode(bytes);
+    let mut notes = crate::notes::Notes::default();
+    let text = crate::pads::codepage::text(bytes, "pads.pcb.code-page", &mut notes);
     let mut all: Vec<&str> = text.lines().collect();
     let first = all.first().copied().unwrap_or_default();
     let (version, unit) = header(first)?;
@@ -90,6 +90,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Layout, Error> {
     let sections = sections(&all);
     let mut layout = Layout {
         version,
+        notes,
         ..Layout::default()
     };
     if major < 3 {

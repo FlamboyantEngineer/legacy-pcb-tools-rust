@@ -20,6 +20,8 @@ pub(super) type PadIndex<'n> = HashMap<&'n str, HashMap<String, Vec<usize>>>;
 pub(super) struct Packages<'n> {
     /// By the name of the library, its address when it is a managed one, and the name of the package.
     by_name: HashMap<(&'n str, &'n str, &'n str), &'n Node>,
+    /// By library and package when the requested address is not in the file.
+    fallback: HashMap<(&'n str, &'n str), &'n Node>,
     /// The names of 3D packages by their addresses.
     models: HashMap<&'n str, &'n str>,
 }
@@ -32,12 +34,11 @@ impl<'n> Packages<'n> {
             let address = library.attr("urn").unwrap_or_default();
             for package in library.list("packages") {
                 let key = package.attr("name").unwrap_or_default();
-                for address in [address, ""] {
-                    packages
-                        .by_name
-                        .entry((name, address, key))
-                        .or_insert(package);
-                }
+                packages
+                    .by_name
+                    .entry((name, address, key))
+                    .or_insert(package);
+                packages.fallback.entry((name, key)).or_insert(package);
             }
             for model in library.list("packages3d") {
                 if let (Some(address), Some(name)) = (model.attr("urn"), model.attr("name")) {
@@ -53,7 +54,7 @@ impl<'n> Packages<'n> {
         let (library, package) = (part("library"), part("package"));
         let managed = self.by_name.get(&(library, part("library_urn"), package));
         managed
-            .or_else(|| self.by_name.get(&(library, "", package)))
+            .or_else(|| self.fallback.get(&(library, package)))
             .copied()
     }
 }

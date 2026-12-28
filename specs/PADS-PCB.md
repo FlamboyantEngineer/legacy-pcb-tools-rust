@@ -5,6 +5,9 @@ What the boards (`.asc`, `.pcb`) and decal libraries (`.d`) of PADS Layout becom
 ## LG-PPCB-1 Files
 
 - **1.1** A text board starts with `!PADS-POWERPCB`. A binary board starts with `00 FF`, a version from `2000` to `20FF` (hexadecimal) and a directory of at least 70 tables. The name of the file does not count.
+  A UTF-8 byte order mark, spaces and empty lines before a text header do not change its kind, version or units.
+  A CP1250, CP1251 or CP1252 header gives the encoding of the board or library, including net names.
+  An unknown code page with non-ASCII text gives the warning `pads.pcb.code-page`.
 - **1.2** Text boards of version 3 and later are read. The version decides on columns: a line style after the width of a piece since 9.4, and since 9 a line with the font before each text and a corner after the size of a pad. The versions that are years, such as 2005, are older than 9 in this. Versions below 3 give `pads.pcb.version`. Files of versions 5, 9, 9.4, 9.5, 10, 2005 and 2007 were at hand; 3 and 4 follow the manual.
 - **1.3** The first line names the unit: `BASIC` (1/38100 mil), `MILS`, `METRIC` or `INCHES`. A decal has its own unit letter, `I` or `M`, except in a file in basic units. A file with another unit is an error.
 - **1.4** No bytes stop the reader or make it take memory that the file does not justify. Coordinates end at 3 m. A text file that ends early gives what is there. A binary board needs its end, where the layers are.

@@ -2,12 +2,12 @@
 
 mod ascii;
 mod binary;
-mod codepage;
 mod data;
 mod map;
 
 use ecad_model::Design;
 
+use super::codepage;
 use crate::Error;
 use crate::notes::Notes;
 use ascii::TextKind;
@@ -22,12 +22,12 @@ pub(crate) fn read(file_name: &str, bytes: &[u8]) -> Result<Design, Error> {
     let mut notes = Notes::default();
     let mut design = match ascii::kind(bytes) {
         Some(TextKind::Schematic) => {
-            let text = codepage::decode(bytes, ascii::code_page(bytes), &mut notes);
+            let text = codepage::text(bytes, "pads.sch.code-page", &mut notes);
             let source = ascii::read_schematic(&text, &mut notes);
             map::design(file_name, source, &mut notes)
         }
         Some(TextKind::Library) => {
-            let text = codepage::decode(bytes, ascii::code_page(bytes), &mut notes);
+            let text = codepage::text(bytes, "pads.sch.code-page", &mut notes);
             let (version, decals, types) = ascii::read_library(&text);
             map::library(file_name, version, &decals, &types, &mut notes)
         }

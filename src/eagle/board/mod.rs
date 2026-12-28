@@ -34,7 +34,8 @@ const NO_DESIGNATOR: &str = "REF**";
 /// The board of a `.brd` file.
 pub(super) fn board(file_name: &str, drawing: &Node, board: &Node, notes: &mut Notes) -> Board {
     let rules = Rules::new(board.child("designrules"));
-    let layers = Layers::new(drawing, &rules.setup, copper_of_signals(board));
+    let used = copper_of_signals(board, &rules.setup);
+    let layers = Layers::new(drawing, &rules.setup, used);
     let of_drawing = attributes(board.list("attributes"));
     let texts = Drawing {
         name: file_name

@@ -13,6 +13,8 @@ No code of these projects is in the library. The specifications say which facts 
 | [Agni](https://github.com/panyam/agni) | Apache-2.0 | Record layouts of Capture files; cross-section, heights, names of constraint sets, pair table, outline and mirroring in Allegro files |
 | [KiCad](https://gitlab.com/kicad/code/kicad) | GPL-3.0-or-later | Facts about all six formats, described in own words in the specifications |
 | [brd_parser](https://github.com/bernayigit/brd_parser) | GPL-3.0 | Facts about Allegro files |
+| [Konium Designer](https://github.com/knivd/Konium-Designer) | GPL-3.0-or-later | Capture bus ranges, EAGLE via extents and PADS text headers |
+| [EDA Format Converter](https://github.com/Abdulhamid-Baghdadi/eda-format-converter) | MIT | EAGLE drawing kinds, libraries and pads |
 | PADS format manuals of the vendor | | Text formats of PADS Layout and PADS Logic |
 
 The notice of OpenOrCadParser:
