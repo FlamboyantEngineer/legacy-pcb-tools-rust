@@ -4,7 +4,7 @@ use ecad_model::Coord;
 use ecad_model::layer::{StackEntry, StackMaterial};
 
 use super::Reader;
-use super::blocks::{Block, definition_words, kind};
+use super::blocks::{Block, decode, definition_words, kind};
 
 /// The kind of a data block that holds one layer of the stack, before 17.2.
 const LAYER_RECORD: u16 = 0x518;
@@ -96,7 +96,7 @@ impl Reader<'_> {
 
 /// A layer as a record of texts of 20 characters each.
 fn row_of_record(block: &Block<'_>) -> Option<Row> {
-    let text = |n: usize| String::from_utf8_lossy(block.text(n, 20)).trim().to_owned();
+    let text = |n: usize| decode(block.text(n, 20)).trim().to_owned();
     let is_copper = match text(30).as_str() {
         "CONDUCTOR" | "PLANE" => true,
         "DIELECTRIC" => false,
