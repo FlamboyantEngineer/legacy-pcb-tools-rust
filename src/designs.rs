@@ -52,10 +52,14 @@ impl FileKind {
     }
 }
 
+fn suffix(path: &str) -> &str {
+    file_name(path)
+        .rsplit_once('.')
+        .map_or("", |(_, ending)| ending)
+}
+
 fn extension(path: &str) -> String {
-    let name = file_name(path);
-    let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending);
-    ending.to_ascii_lowercase()
+    suffix(path).to_ascii_lowercase()
 }
 
 fn file_name(path: &str) -> &str {
@@ -86,7 +90,8 @@ pub fn has_design_name(path: &str) -> bool {
     let endings = [
         "brd", "dra", "dsn", "olb", "sch", "lbr", "pcb", "asc", "txt", "d", "c", "p",
     ];
-    endings.contains(&extension(path).as_str())
+    let ending = suffix(path);
+    endings.iter().any(|e| ending.eq_ignore_ascii_case(e))
 }
 
 /// Whether a file can be a design or a library, by its name and its first [`DESIGN_START`] bytes, or all when it has fewer.
@@ -178,9 +183,12 @@ pub fn find_designs_with<P: AsRef<str>>(
     paths: &[P],
     mut kind_of: impl FnMut(&str) -> Option<FileKind>,
 ) -> Vec<FoundDesign> {
-    let paths: BTreeSet<&str> = paths.iter().map(AsRef::as_ref).collect();
-    let files = paths.into_iter().filter(|path| has_design_name(path));
-    let files = files.filter_map(|path| {
+    let paths: BTreeSet<&str> = paths
+        .iter()
+        .map(AsRef::as_ref)
+        .filter(|path| has_design_name(path))
+        .collect();
+    let files = paths.into_iter().filter_map(|path| {
         let kind = kind_of(path)?;
         let role = kind.role(path);
         Some(File {
