@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 use ecad_model::files::FoundKind::{self, Document, Library, WithoutProject};
 use ecad_model::{Severity, SourceFormat};
 use legacy_pcb_tools::{
-    DesignOptions, Error, FileKind, find_designs, find_designs_with, open_design,
+    DESIGN_START, DesignOptions, Error, FileKind, find_designs, find_designs_with, may_be_design,
+    open_design,
 };
 
 const EAGLE_BOARD: &str =
@@ -51,6 +52,39 @@ fn only_distinct_candidate_paths_are_inspected_in_order() {
     });
     assert_eq!(inspected, ["a.Brd", "z/Top.SCH"]);
     assert_eq!(found, []);
+}
+
+#[test]
+fn a_file_probe_preserves_partial_headers_and_binary_release_words() {
+    // LG-CORE-2.1, LG-CORE-2.6
+    for width in 0..6 {
+        let mut bytes = vec![b' '; DESIGN_START - width];
+        bytes.extend_from_slice(PADS_SHEET);
+        let mut upload = files(&[("demo.txt", &bytes)]);
+        let designs = find_designs(&["demo.txt"], &mut upload);
+        assert_eq!(designs.len(), 1);
+        assert_eq!(designs[0].format, SourceFormat::Pads);
+    }
+    let magic = 0x0013_1528_u32.to_le_bytes();
+    let mut upload = files(&[("cut.brd", &magic)]);
+    let designs = find_designs(&["cut.brd"], &mut upload);
+    assert_eq!(designs.len(), 1);
+    assert_eq!(designs[0].format, SourceFormat::OrCad);
+    assert!(!may_be_design("other.dsn", b"(pcb demo)"));
+    assert!(!may_be_design("short.txt", b" *PAD"));
+}
+
+#[test]
+fn orcad_library_suffixes_do_not_override_other_formats() {
+    // LG-CORE-1.1, LG-CORE-2.1
+    let mut upload = files(&[
+        ("a.dra", EAGLE_BOARD.as_bytes()),
+        ("a.olb", EAGLE_SHEET.as_bytes()),
+    ]);
+    let designs = find_designs(&["a.dra", "a.olb"], &mut upload);
+    assert_eq!(designs.len(), 1);
+    assert_eq!(designs[0].files, ["a.dra", "a.olb"]);
+    assert_eq!(designs[0].kind, WithoutProject);
 }
 
 #[test]
@@ -172,6 +206,32 @@ fn names_and_places_join_a_board_with_its_schematic() {
         alone(Library, "src/r0402.dra"),
     ];
     assert_eq!(found(&only_ones), expected);
+}
+
+#[test]
+fn pair_priority_and_path_order_resolve_competing_candidates() {
+    // LG-CORE-2.2, LG-CORE-2.3
+    use FileKind::{AllegroDrawing, CaptureDesign, EagleBoard, EagleSchematic, PadsLogic};
+    let files = [
+        ("amp/z.brd", AllegroDrawing),
+        ("amp/main.dsn", CaptureDesign),
+        ("amp/src/main.brd", AllegroDrawing),
+        ("X.BRD", AllegroDrawing),
+        ("x.brd", EagleBoard),
+        ("X.SCH", EagleSchematic),
+        ("x.dsn", CaptureDesign),
+        ("x.txt", PadsLogic),
+    ];
+    assert_eq!(
+        found(&files),
+        [
+            pair("X.BRD", "x.dsn"),
+            pair("amp/src/main.brd", "amp/main.dsn"),
+            pair("x.brd", "X.SCH"),
+            alone(Document, "amp/z.brd"),
+            alone(Document, "x.txt"),
+        ]
+    );
 }
 
 #[test]
