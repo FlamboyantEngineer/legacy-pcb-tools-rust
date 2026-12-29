@@ -41,6 +41,19 @@ fn alone(kind: FoundKind, path: &str) -> (FoundKind, Vec<String>) {
 }
 
 #[test]
+fn only_distinct_candidate_paths_are_inspected_in_order() {
+    // LG-CORE-2.1
+    let paths = ["z/Top.SCH", "a.brd/readme", "z/Top.SCH", "a.Brd", "img.png"];
+    let mut inspected = Vec::new();
+    let found = find_designs_with(&paths, |path| {
+        inspected.push(path.to_owned());
+        None
+    });
+    assert_eq!(inspected, ["a.Brd", "z/Top.SCH"]);
+    assert_eq!(found, []);
+}
+
+#[test]
 fn designs_are_found_by_content() {
     // LG-CORE-2.1
     let mut upload = files(&[
