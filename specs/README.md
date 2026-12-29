@@ -35,12 +35,15 @@ builds for `wasm32-unknown-unknown`. Lengths are integer nanometres with Y up. A
 None of the programs keeps a file that says which board belongs to which schematic.
 
 - **LG-CORE-2.1** `find_designs` finds every board, schematic and library of these formats among other files, by content.
-  A library of PADS is one under any name.
+  A library of PADS is one under any candidate name. The endings `.olb` and `.dra` distinguish libraries only for
+  Capture and Allegro respectively. A probe ending in the middle of a possible PADS header or beginning with a
+  binary Allegro release word whose first byte is `(` still goes to identification.
   Text files whose first bytes are not those of PADS are not read further, and a file of another program with one of these
   endings is passed over.
 - **LG-CORE-2.2** A board and a schematic are one design when they have one name in one folder; or one name in folders of
   which one is inside the other, when no other board or schematic has the name; or when they are the only board and
-  the only schematic in their folder.
+  the only schematic in their folder. These rules apply in that order, taking the first compatible unused schematic
+  in path order for each board. Counts include files already matched in an earlier rule.
 - **LG-CORE-2.3** EAGLE files go with EAGLE files only. A PADS board can go with a Capture schematic.
 - **LG-CORE-2.4** `open_design` gives a pair as one design. Its source is that of the board. If one of the two cannot be
   opened, the other one is given with the note `legacy.design.file`. If neither can, it is an error.

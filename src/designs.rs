@@ -41,10 +41,9 @@ impl FileKind {
 
     /// A board, a schematic or a library. Those of OrCAD differ from its designs in the name only.
     fn role(self, path: &str) -> Role {
-        if matches!(extension(path).as_str(), "dra" | "olb") {
-            return Role::Library;
-        }
         match self {
+            Self::AllegroDrawing if suffix(path).eq_ignore_ascii_case("dra") => Role::Library,
+            Self::CaptureDesign if suffix(path).eq_ignore_ascii_case("olb") => Role::Library,
             Self::AllegroDrawing | Self::EagleBoard | Self::PadsLayout => Role::Board,
             Self::CaptureDesign | Self::EagleSchematic | Self::PadsLogic => Role::Schematic,
             Self::EagleLibrary | Self::PadsLibrary => Role::Library,
@@ -104,17 +103,17 @@ pub fn has_design_name(path: &str) -> bool {
 /// assert!(!may_be_design("main.c", b"#include <stdio.h>"));
 /// ```
 pub fn may_be_design(path: &str, start: &[u8]) -> bool {
-    /// The first bytes of a compound file, which a Capture design is.
-    const COMPOUND: &[u8] = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1";
     if !has_design_name(path) {
         return false;
     }
     let text = crate::text::start(start);
-    let is_pads_text = text.starts_with(b"!PADS-") || text.starts_with(b"*PADS-");
     match extension(path).as_str() {
-        // Only the text files of PADS have these names.
-        "asc" | "txt" | "d" | "c" | "p" => is_pads_text,
-        _ => is_pads_text || start.starts_with(COMPOUND) || !text.starts_with(b"("),
+        // With much leading space, the header may straddle the end of the probe.
+        "asc" | "txt" | "d" | "c" | "p" => [b"!PADS-", b"*PADS-"].iter().any(|prefix| {
+            text.starts_with(*prefix) || (start.len() == DESIGN_START && prefix.starts_with(text))
+        }),
+        // The low byte of the Allegro release word can also be an opening parenthesis.
+        _ => !text.starts_with(b"(") || crate::orcad::allegro::is_drawing(start),
     }
 }
 
@@ -232,33 +231,27 @@ pub fn find_designs_with<P: AsRef<str>>(
     pairs.iter().map(of_pair).chain(alone).collect()
 }
 
-/// Whether the programs that made them work together. Boards of PADS often have a schematic of Capture.
-fn go_together(board: &File<'_>, schematic: &File<'_>) -> bool {
-    let is_eagle = |file: &File<'_>| file.kind.format() == SourceFormat::Eagle;
-    is_eagle(board) == is_eagle(schematic)
-}
-
-/// How many boards and how many schematics there are for each folder or each name.
-#[derive(Default)]
-struct Counts<'f>(HashMap<&'f str, [usize; 2]>);
-
-impl<'f> Counts<'f> {
-    fn of(files: &'f [File<'_>], key: impl Fn(&'f File<'_>) -> &'f str) -> Self {
-        let mut counts = Self::default();
-        for file in files {
-            let [boards, schematics] = counts.0.entry(key(file)).or_default();
-            match file.role {
-                Role::Board => *boards += 1,
-                Role::Schematic => *schematics += 1,
-                Role::Library => {}
+/// Index a schematic by folder or name only if exactly one board and one schematic have it.
+fn unique<'f>(
+    files: &'f [File<'_>],
+    key: impl Fn(&'f File<'_>) -> &'f str,
+) -> HashMap<&'f str, usize> {
+    let mut counts = HashMap::new();
+    for (i, file) in files.iter().enumerate() {
+        let (boards, schematics, at) = counts.entry(key(file)).or_insert((0_usize, 0_usize, 0));
+        match file.role {
+            Role::Board => *boards += 1,
+            Role::Schematic => {
+                *schematics += 1;
+                *at = i;
             }
+            Role::Library => {}
         }
-        counts
     }
-
-    fn is_one_of_each(&self, key: &str) -> bool {
-        self.0.get(key) == Some(&[1, 1])
-    }
+    counts
+        .into_iter()
+        .filter_map(|(key, (b, s, at))| (b == 1 && s == 1).then_some((key, at)))
+        .collect()
 }
 
 /// The boards with their schematics, in the order of the boards.
@@ -267,33 +260,41 @@ fn pairs<'f, 'a>(files: &'f [File<'a>]) -> Vec<(&'f File<'a>, &'f File<'a>)> {
         let rest = inner.strip_prefix(outer);
         outer.is_empty() || rest.is_some_and(|rest| rest.starts_with('/'))
     };
-    let names = Counts::of(files, |file| &file.stem);
-    let folders = Counts::of(files, |file| file.folder);
-    let of_role = |role: Role| files.iter().filter(move |file| file.role == role);
-    let mut boards: Vec<_> = of_role(Role::Board).collect();
-    let mut schematics: Vec<_> = of_role(Role::Schematic).collect();
+    // Boards of PADS often have a schematic of Capture. EAGLE only goes with EAGLE.
+    let eagle = |f: &File<'_>| f.kind.format() == SourceFormat::Eagle;
+    let key = |f: &'f File<'a>| (f.folder, f.stem.as_str(), eagle(f));
+    let mut exact = HashMap::new();
+    // Pop the first matching schematic in path order, even with case variants.
+    for (i, file) in files.iter().enumerate().rev() {
+        if file.role == Role::Schematic {
+            exact.entry(key(file)).or_insert_with(Vec::new).push(i);
+        }
+    }
+    let mut boards: Vec<_> = files.iter().filter(|f| f.role == Role::Board).collect();
+    let mut used = vec![false; files.len()];
     let mut found = Vec::new();
-    let mut join = |fits: &dyn Fn(&File<'_>, &File<'_>) -> bool| {
-        boards.retain(|board| {
-            let fits =
-                |schematic: &&File<'_>| go_together(board, schematic) && fits(board, schematic);
-            let Some(at) = schematics.iter().position(fits) else {
+    let mut join = |candidate: &mut dyn FnMut(&'f File<'a>) -> Option<usize>| {
+        boards.retain(|&board| {
+            let Some(at) = candidate(board) else {
                 return true;
             };
-            found.push((*board, schematics.remove(at)));
+            if used[at] || eagle(board) != eagle(&files[at]) {
+                return true;
+            }
+            used[at] = true;
+            found.push((board, &files[at]));
             false
         });
     };
-    join(&|board, schematic| board.folder == schematic.folder && board.stem == schematic.stem);
-    join(&|board, schematic| {
-        board.stem == schematic.stem
-            && names.is_one_of_each(&board.stem)
-            && (is_inside(board.folder, schematic.folder)
-                || is_inside(schematic.folder, board.folder))
+    join(&mut |board| exact.get_mut(&key(board))?.pop());
+    let names = unique(files, |f| &f.stem);
+    join(&mut |board| {
+        let at = *names.get(board.stem.as_str())?;
+        let folder = files[at].folder;
+        (is_inside(folder, board.folder) || is_inside(board.folder, folder)).then_some(at)
     });
-    join(&|board, schematic| {
-        board.folder == schematic.folder && folders.is_one_of_each(board.folder)
-    });
+    let folders = unique(files, |f| f.folder);
+    join(&mut |board| folders.get(board.folder).copied());
     found.sort_by_key(|(board, _)| board.path);
     found
 }
