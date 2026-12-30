@@ -64,21 +64,14 @@ impl<'a> Lines<'a> {
         self.next()
     }
 
-    /// Goes to the next section or net and takes its first line.
-    pub fn next_section(&mut self) -> Option<&'a str> {
-        while let Some(line) = self.lines.get(self.at) {
-            self.at += 1;
-            if keyword(line).is_some() {
-                return Some(line);
+    /// The keyword and first line of the next section or net.
+    pub fn next_section(&mut self) -> Option<(&'a str, &'a str)> {
+        while let Some(line) = self.content() {
+            if let Some(word) = keyword(line) {
+                return Some((word, line));
             }
         }
         None
-    }
-
-    /// The first line of the next section or net, without taking it.
-    pub fn peek_section(&self) -> Option<&'a str> {
-        let mut rest = self.lines.iter().skip(self.at);
-        rest.find(|line| keyword(line).is_some()).copied()
     }
 }
 

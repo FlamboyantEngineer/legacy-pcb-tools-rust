@@ -49,13 +49,14 @@ pub(super) fn read_schematic(text: &str, notes: &mut Notes) -> Schematic {
     let mut design = Schematic::default();
     let mut sheet = Sheet::default();
     let mut started = false;
+    let mut ended = false;
     let mut titles = Vec::new();
-    while let Some(line) = lines.next_section() {
-        let Some(word) = keyword(line) else {
-            continue;
-        };
+    while let Some((word, line)) = lines.next_section() {
         match word {
-            "END" => break,
+            "END" => {
+                ended = true;
+                break;
+            }
             "SCH" => settings(&mut lines, &mut design.settings),
             "FIELDS" => fields(&mut lines, &mut design.fields),
             "SHT" => {
@@ -84,7 +85,7 @@ pub(super) fn read_schematic(text: &str, notes: &mut Notes) -> Schematic {
             "SIGNAL" => sheet.signals.push(sheet::signal(line, &mut lines)),
             "NETNAMES" => sheet.net_names.extend(sheet::net_names(&mut lines)),
             "CAE" | "CAM" | "MISC" | "CONNECTION" | "SHEETS" => {}
-            _ if word.starts_with("PADS-") => header(line, &mut design),
+            _ if word.starts_with("PADS-") => header(word, line, &mut design),
             _ => notes.add(
                 Diagnostic::info(
                     "pads.sch.section",
@@ -98,7 +99,7 @@ pub(super) fn read_schematic(text: &str, notes: &mut Notes) -> Schematic {
         design.sheets.push(sheet);
     }
     name_sheets(&mut design.sheets, &titles);
-    if lines.peek_section().is_none() && !text.contains("*END*") {
+    if !ended {
         notes.add(
             Diagnostic::warning(
                 "pads.sch.truncated",
@@ -123,8 +124,7 @@ fn is_empty(sheet: &Sheet) -> bool {
 }
 
 /// `*PADS-LOGIC-V9.0-CP1250* DESIGN EXPORT FILE FROM PADS LOGIC V9.5`.
-fn header(line: &str, design: &mut Schematic) {
-    let word = keyword(line).unwrap_or_default();
+fn header(word: &str, line: &str, design: &mut Schematic) {
     let parts = word.split('-');
     let is_version = |part: &&str| {
         let digits = part.strip_prefix('V');
@@ -245,8 +245,7 @@ fn fields(lines: &mut Lines<'_>, fields: &mut Vec<(String, String)>) {
 pub(super) fn read_library(text: &str) -> (String, Vec<data::Decal>, Vec<data::PartType>) {
     let mut lines = Lines::new(text);
     let (mut version, mut decals, mut types) = (String::new(), Vec::new(), Vec::new());
-    while let Some(line) = lines.next_section() {
-        let word = keyword(line).unwrap_or_default();
+    while let Some((word, _)) = lines.next_section() {
         if word.starts_with("PADS-LIBRARY")
             && let Some(value) = word.split('-').find(|v| v.starts_with('V'))
         {

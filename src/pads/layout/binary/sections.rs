@@ -145,27 +145,15 @@ fn size(value: u32) -> usize {
     usize::try_from(value).unwrap_or(usize::MAX)
 }
 
-/// The version of a binary board.
-pub(super) fn version(bytes: &[u8]) -> Option<u16> {
+/// The version and complete directory. Identification needs only the header and the directory length.
+pub(super) fn header(bytes: &[u8]) -> Option<(u16, &[[u8; ENTRY]])> {
     let version = Row(bytes.strip_prefix(&[0x00, 0xFF])?).half(0);
-    // Every version so far is a year with the digits of a decimal number.
-    (version >> 8 == 0x20 && directory(bytes).is_some()).then_some(version)
-}
-
-/// The directory, when it is as long as that of a board.
-fn directory(bytes: &[u8]) -> Option<Vec<Entry>> {
     let slots = size(Row(bytes).word(26));
-    if !(TABLES..=256).contains(&slots) || bytes.len() < HEAD + slots * ENTRY {
+    if version >> 8 != 0x20 || !(TABLES..=256).contains(&slots) {
         return None;
     }
-    let entry = |slot: usize| {
-        let row = Row(bytes.get(HEAD + slot * ENTRY..)?);
-        Some(Entry {
-            count: size(row.word(4)),
-            size: size(row.word(8)),
-        })
-    };
-    (0..slots).map(entry).collect()
+    let directory = bytes.get(HEAD..HEAD + slots * ENTRY)?;
+    Some((version, directory.as_chunks().0))
 }
 
 /// The size of a record of a table that is written in pages.
@@ -189,12 +177,10 @@ fn paged_stride(table: usize, version: u16) -> usize {
 
 impl<'a> Sections<'a> {
     pub fn open(bytes: &'a [u8]) -> Result<Self, Error> {
-        let version = version(bytes).ok_or(Error::UnknownFormat)?;
+        let (version, directory) = header(bytes).ok_or(Error::UnknownFormat)?;
         if !VERSIONS.contains(&version) {
             return Err(Error::UnsupportedVersion(format!("{version:04X}")));
         }
-        let directory =
-            directory(bytes).ok_or_else(|| Error::damaged("the directory of the tables"))?;
         let mut place = Placer {
             bytes,
             version,
@@ -202,10 +188,15 @@ impl<'a> Sections<'a> {
             next: HEAD + directory.len() * ENTRY,
             directory,
         };
-        let setup = Row(bytes
-            .get((place.next + place.entry(2).size).saturating_sub(SETUP)..)
-            .unwrap_or_default());
+        let setup_at = place
+            .next
+            .saturating_add(place.entry(2).size)
+            .saturating_sub(SETUP);
         place.tables();
+        if place.next > bytes.len() {
+            return Err(Error::damaged("the tables run past the end of the board"));
+        }
+        let setup = Row(bytes.get(setup_at..).unwrap_or_default());
         let sections = Self {
             bytes,
             version,
@@ -285,15 +276,18 @@ impl<'a> Sections<'a> {
 struct Placer<'a> {
     bytes: &'a [u8],
     version: u16,
-    directory: Vec<Entry>,
+    directory: &'a [[u8; ENTRY]],
     tables: Vec<Table>,
     next: usize,
 }
 
 impl Placer<'_> {
     fn entry(&self, table: usize) -> Entry {
-        let none = Entry { count: 0, size: 0 };
-        self.directory.get(table).copied().unwrap_or(none)
+        let row = Row(self.directory.get(table).unwrap_or(&[0; ENTRY]));
+        Entry {
+            count: size(row.word(4)),
+            size: size(row.word(8)),
+        }
     }
 
     /// Puts the next table and keeps as many of its records as are in the file.

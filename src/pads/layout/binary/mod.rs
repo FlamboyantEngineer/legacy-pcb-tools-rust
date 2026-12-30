@@ -57,7 +57,7 @@ mod table {
 
 /// Whether the bytes are a binary board.
 pub(super) fn is_binary(bytes: &[u8]) -> bool {
-    sections::version(bytes).is_some()
+    sections::header(bytes).is_some()
 }
 
 /// Reads a binary board.
