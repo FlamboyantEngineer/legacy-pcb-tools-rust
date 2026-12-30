@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use ecad_model::files::FoundDesign;
 use ecad_model::files::FoundKind::{self, Document, Library, WithoutProject};
 use ecad_model::{Severity, SourceFormat};
 use legacy_pcb_tools::{
@@ -9,20 +10,24 @@ use legacy_pcb_tools::{
     open_design,
 };
 
-const EAGLE_BOARD: &str =
-    r#"<eagle version="9.6.2"><drawing><board><plain/></board></drawing></eagle>"#;
-const EAGLE_SHEET: &str = r#"<eagle version="9.6.2"><drawing><schematic><sheets><sheet/></sheets></schematic></drawing></eagle>"#;
+const EAGLE_BOARD: &[u8] =
+    br#"<eagle version="9.6.2"><drawing><board><plain/></board></drawing></eagle>"#;
+const EAGLE_SHEET: &[u8] = br#"<eagle version="9.6.2"><drawing><schematic><sheets><sheet/></sheets></schematic></drawing></eagle>"#;
+const EAGLE_PAIR: &[(&str, &[u8])] = &[("x.brd", EAGLE_BOARD), ("x.sch", EAGLE_SHEET)];
 const PADS_BOARD: &[u8] = include_bytes!("samples/pads-layout/arcs.asc");
 const PADS_SHEET: &[u8] = include_bytes!("samples/pads-logic/blinker.txt");
 const CAPTURE: &[u8] = include_bytes!("samples/capture/breakout-power.DSN");
 
-type Files = BTreeMap<String, Vec<u8>>;
+type Files<'a> = BTreeMap<String, &'a [u8]>;
 
-fn files(list: &[(&str, &[u8])]) -> Files {
-    let list = list
+fn discover<'a>(list: &[(&str, &'a [u8])]) -> (Files<'a>, Vec<FoundDesign>) {
+    let paths: Vec<_> = list.iter().map(|&(path, _)| path).collect();
+    let mut upload = list
         .iter()
-        .map(|(path, bytes)| ((*path).to_owned(), bytes.to_vec()));
-    list.collect()
+        .map(|&(path, bytes)| (path.to_owned(), bytes))
+        .collect();
+    let designs = find_designs(&paths, &mut upload);
+    (upload, designs)
 }
 
 /// What is found among files of which only the kind is known.
@@ -60,14 +65,12 @@ fn a_file_probe_preserves_partial_headers_and_binary_release_words() {
     for width in 0..6 {
         let mut bytes = vec![b' '; DESIGN_START - width];
         bytes.extend_from_slice(PADS_SHEET);
-        let mut upload = files(&[("demo.txt", &bytes)]);
-        let designs = find_designs(&["demo.txt"], &mut upload);
+        let (_, designs) = discover(&[("demo.txt", &bytes)]);
         assert_eq!(designs.len(), 1);
         assert_eq!(designs[0].format, SourceFormat::Pads);
     }
     let magic = 0x0013_1528_u32.to_le_bytes();
-    let mut upload = files(&[("cut.brd", &magic)]);
-    let designs = find_designs(&["cut.brd"], &mut upload);
+    let (_, designs) = discover(&[("cut.brd", &magic)]);
     assert_eq!(designs.len(), 1);
     assert_eq!(designs[0].format, SourceFormat::OrCad);
     assert!(!may_be_design("other.dsn", b"(pcb demo)"));
@@ -77,11 +80,7 @@ fn a_file_probe_preserves_partial_headers_and_binary_release_words() {
 #[test]
 fn orcad_library_suffixes_do_not_override_other_formats() {
     // LG-CORE-1.1, LG-CORE-2.1
-    let mut upload = files(&[
-        ("a.dra", EAGLE_BOARD.as_bytes()),
-        ("a.olb", EAGLE_SHEET.as_bytes()),
-    ]);
-    let designs = find_designs(&["a.dra", "a.olb"], &mut upload);
+    let (_, designs) = discover(&[("a.dra", EAGLE_BOARD), ("a.olb", EAGLE_SHEET)]);
     assert_eq!(designs.len(), 1);
     assert_eq!(designs[0].files, ["a.dra", "a.olb"]);
     assert_eq!(designs[0].kind, WithoutProject);
@@ -90,8 +89,8 @@ fn orcad_library_suffixes_do_not_override_other_formats() {
 #[test]
 fn designs_are_found_by_content() {
     // LG-CORE-2.1
-    let mut upload = files(&[
-        ("amp.brd", EAGLE_BOARD.as_bytes()),
+    let (_, designs) = discover(&[
+        ("amp.brd", EAGLE_BOARD),
         ("notes.txt", b"!PADS are good for the knees"),
         ("main.c", b"int main(void) { return 0; }"),
         ("spectra.dsn", b"(pcb amp.dsn (parser))"),
@@ -100,8 +99,6 @@ fn designs_are_found_by_content() {
         ("lib/PARTS.OLB", include_bytes!("samples/capture/0000.OLB")),
         ("blinker.txt", PADS_SHEET),
     ]);
-    let paths: Vec<String> = upload.keys().cloned().collect();
-    let designs = find_designs(&paths, &mut upload);
     let designs: Vec<_> = designs
         .iter()
         .map(|d| (d.path.as_str(), d.name.as_str(), d.kind, d.format))
@@ -117,15 +114,19 @@ fn designs_are_found_by_content() {
 #[test]
 fn a_damaged_design_is_found_and_says_what_is_wrong() {
     // LG-CORE-2.6
-    let cut = |bytes: &[u8]| bytes[..bytes.len() - 20].to_vec();
-    let mut upload = files(&[
-        ("amp.brd", &cut(EAGLE_BOARD.as_bytes())),
+    fn cut(bytes: &[u8]) -> &[u8] {
+        &bytes[..bytes.len() - 20]
+    }
+    let (mut upload, designs) = discover(&[
+        ("amp.brd", cut(EAGLE_BOARD)),
         ("cap.dsn", &CAPTURE[..600]),
-        ("sheet.sch", &cut(EAGLE_SHEET.as_bytes())),
+        ("sheet.sch", cut(EAGLE_SHEET)),
     ]);
-    let paths: Vec<String> = upload.keys().cloned().collect();
-    let designs = find_designs(&paths, &mut upload);
-    let found: Vec<_> = designs.iter().flat_map(|d| d.files.clone()).collect();
+    let found: Vec<_> = designs
+        .iter()
+        .flat_map(|d| &d.files)
+        .map(String::as_str)
+        .collect();
     assert_eq!(found, ["amp.brd", "cap.dsn", "sheet.sch"]);
     for design in &designs {
         let opened = open_design(design, &mut upload, &DesignOptions::default());
@@ -149,14 +150,12 @@ fn a_file_that_is_locked_is_found_by_its_name() {
 #[test]
 fn a_library_of_pads_is_one_under_any_name() {
     // LG-CORE-2.1
-    let mut upload = files(&[
+    let (_, designs) = discover(&[
         ("a/amp.pcb", PADS_BOARD),
         ("a/parts.txt", b"*PADS-LIBRARY-PART-TYPES-V9*\n\n*END*\n"),
         ("b/blinker.txt", PADS_SHEET),
         ("b/decals.asc", b"*PADS-LIBRARY-PCB-DECALS-V9*\n\n*END*\n"),
     ]);
-    let paths: Vec<String> = upload.keys().cloned().collect();
-    let designs = find_designs(&paths, &mut upload);
     let kinds: Vec<_> = designs.iter().map(|d| (d.path.as_str(), d.kind)).collect();
     let expected = [
         ("a/amp.pcb", Document),
@@ -297,6 +296,30 @@ fn files_that_may_not_belong_together_stay_alone() {
 }
 
 #[test]
+fn exact_pairs_still_count_when_testing_names_and_folders_for_uniqueness() {
+    // LG-CORE-2.2
+    use FileKind::{AllegroDrawing, CaptureDesign};
+    let files = [
+        ("src/layout.brd", AllegroDrawing),
+        ("src/schematic.dsn", CaptureDesign),
+        ("src/Amp.brd", AllegroDrawing),
+        ("src/Amp.dsn", CaptureDesign),
+        ("src/pcb/amp.brd", AllegroDrawing),
+        ("src/pcb/sch/AMP.dsn", CaptureDesign),
+    ];
+    assert_eq!(
+        found(&files),
+        [
+            pair("src/Amp.brd", "src/Amp.dsn"),
+            alone(Document, "src/layout.brd"),
+            alone(Document, "src/pcb/amp.brd"),
+            alone(Document, "src/pcb/sch/AMP.dsn"),
+            alone(Document, "src/schematic.dsn"),
+        ]
+    );
+}
+
+#[test]
 fn eagle_files_go_with_eagle_files_only() {
     // LG-CORE-2.3
     let pads = [
@@ -317,9 +340,7 @@ fn eagle_files_go_with_eagle_files_only() {
 #[test]
 fn a_pair_opens_as_one_design() {
     // LG-CORE-2.4
-    let mut upload = files(&[("a/x.asc", PADS_BOARD), ("a/x.DSN", CAPTURE)]);
-    let paths: Vec<String> = upload.keys().cloned().collect();
-    let designs = find_designs(&paths, &mut upload);
+    let (mut upload, designs) = discover(&[("a/x.asc", PADS_BOARD), ("a/x.DSN", CAPTURE)]);
     assert_eq!(designs.len(), 1);
     let loaded = open_design(&designs[0], &mut upload, &DesignOptions::default()).unwrap();
     let design = loaded.design;
@@ -332,13 +353,8 @@ fn a_pair_opens_as_one_design() {
 #[test]
 fn one_file_of_a_pair_is_better_than_none() {
     // LG-CORE-2.4
-    let mut upload = files(&[
-        ("x.brd", EAGLE_BOARD.as_bytes()),
-        ("x.sch", EAGLE_SHEET.as_bytes()),
-    ]);
-    let paths: Vec<String> = upload.keys().cloned().collect();
-    let designs = find_designs(&paths, &mut upload);
-    upload.insert("x.brd".to_owned(), b"<eagle".to_vec());
+    let (mut upload, designs) = discover(EAGLE_PAIR);
+    upload.insert("x.brd".to_owned(), b"<eagle");
     let loaded = open_design(&designs[0], &mut upload, &DesignOptions::default()).unwrap();
     assert!(loaded.design.board.is_none() && loaded.design.schematic.is_some());
     let notes = &loaded.design.diagnostics;
@@ -358,12 +374,7 @@ fn one_file_of_a_pair_is_better_than_none() {
 #[test]
 fn a_board_can_be_left_out() {
     // LG-CORE-2.5
-    let mut upload = files(&[
-        ("x.brd", EAGLE_BOARD.as_bytes()),
-        ("x.sch", EAGLE_SHEET.as_bytes()),
-    ]);
-    let paths: Vec<String> = upload.keys().cloned().collect();
-    let designs = find_designs(&paths, &mut upload);
+    let (mut upload, designs) = discover(EAGLE_PAIR);
     let mut options = DesignOptions::default();
     options.board = false;
     let loaded = open_design(&designs[0], &mut upload, &options).unwrap();

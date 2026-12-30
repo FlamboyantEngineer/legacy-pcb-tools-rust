@@ -1,10 +1,13 @@
 //! Boards of EAGLE: small ones as text in the tests, and a real binary one.
 
+pub mod support;
+
 use ecad_model::board::{Board, Islands, PadJoin, PadKind, PadShape, TextRole, ViaMask};
 use ecad_model::geometry::{HAlign, Point, Shape, VAlign};
 use ecad_model::layer::{Layer, LayerSpan, Side, StackMaterial};
 use ecad_model::{Design, Severity};
 use legacy_pcb_tools::{Error, FileKind, identify, read_any};
+use support::{codes, mm, read_with_byte};
 
 const OPEN_LOG: &[u8] = include_bytes!("samples/eagle/open-log.brd");
 
@@ -54,14 +57,6 @@ impl Sample<'_> {
     }
 }
 
-fn mm(x: f64, y: f64) -> Point {
-    Point::from_mm(x, y)
-}
-
-fn codes(design: &Design) -> Vec<&str> {
-    design.diagnostics.iter().map(|d| d.code.as_str()).collect()
-}
-
 #[test]
 fn a_board_has_an_outline_and_a_version() {
     // LG-EAGLE-1.3, LG-EPCB-8.1
@@ -97,7 +92,7 @@ fn a_wide_line_inside_the_outline_is_a_slot() {
         ..Sample::default()
     }
     .read();
-    assert_eq!(codes(&design), [""; 0]);
+    assert!(design.diagnostics.is_empty(), "{:?}", design.diagnostics);
     let hole = &design.board.unwrap().holes[0];
     assert_eq!(hole.position, mm(3.0, 5.0));
     assert_eq!(hole.drill.slot_length, Some(5_000_000));
@@ -156,7 +151,7 @@ fn a_package_draws_its_dimensions() {
         <dimension x1="0" y1="0" x2="20" y2="0" x3="10" y3="12" textsize="1" layer="47"/>
         </package></packages></library></drawing></eagle>"#;
     let design = read_any("own.lbr", package.as_bytes()).unwrap();
-    assert_eq!(codes(&design), [""; 0]);
+    assert!(design.diagnostics.is_empty(), "{:?}", design.diagnostics);
     let texts = design.footprints[0].texts.iter();
     let texts: Vec<_> = texts.map(|t| t.text.text.as_str()).collect();
     assert_eq!(texts, ["20.00"]);
@@ -783,9 +778,7 @@ fn damaged_files_do_not_panic() {
     // Every byte of the records once, in steps that reach all places of a record.
     for at in (0..bytes.len()).step_by(101) {
         for mask in [0xFF, 0x80, 0x01] {
-            bytes[at] ^= mask;
-            drop(read_any("a.brd", &bytes));
-            bytes[at] ^= mask;
+            drop(read_with_byte("a.brd", &mut bytes, at, |b| b ^ mask));
         }
     }
     assert_eq!(bytes, OPEN_LOG);

@@ -1,12 +1,15 @@
 //! Reads small PADS Logic files written for these tests, as a user of the library does.
 
+pub mod support;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use ecad_model::geometry::{Dash, HAlign, Point, Shape, VAlign, mil};
-use ecad_model::schematic::{FieldRole, LabelKind, PinElectrical, SchSymbol, Schematic, Sheet};
+use ecad_model::schematic::{FieldRole, LabelKind, PinElectrical, SchSymbol, Sheet};
 use ecad_model::{Design, Severity};
 use legacy_pcb_tools::{FileKind, identify, read_any};
+use support::{schematic, sheet};
 
 const BLINKER: &[u8] = include_bytes!("samples/pads-logic/blinker.txt");
 
@@ -23,14 +26,6 @@ fn changed(changes: &[(&str, &str)]) -> Design {
     }
     let bytes: Vec<u8> = text.chars().map(|c| c as u8).collect();
     read_any("changed.txt", &bytes).unwrap()
-}
-
-fn schematic(design: &Design) -> &Schematic {
-    design.schematic.as_ref().unwrap()
-}
-
-fn sheet(design: &Design, index: usize) -> &Sheet {
-    &schematic(design).sheets[index]
 }
 
 fn symbol<'a>(design: &'a Design, sheet_index: usize, designator: &str) -> &'a SchSymbol {
@@ -646,14 +641,12 @@ fn damaged_text_files_do_not_panic() {
             assert!(schematic(&design).sheets.len() <= 2);
         }
     }
-    for at in (100..BLINKER.len()).step_by(37) {
-        let mut bytes = BLINKER.to_vec();
-        for (offset, byte) in [(0, b'9'), (1, b'-'), (2, b'*')] {
-            if let Some(slot) = bytes.get_mut(at + offset) {
-                *slot = byte;
-            }
-        }
+    let mut bytes = BLINKER.to_vec();
+    for at in (100..bytes.len()).step_by(37) {
+        let end = (at + 3).min(bytes.len());
+        bytes[at..end].copy_from_slice(&b"9-*"[..end - at]);
         assert!(read_any("hit.txt", &bytes).is_ok(), "{at}");
+        bytes[at..end].copy_from_slice(&BLINKER[at..end]);
     }
 }
 

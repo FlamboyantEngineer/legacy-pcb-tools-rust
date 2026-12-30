@@ -1,5 +1,7 @@
 //! Reads Capture designs and libraries and compares them with what their projects say about them.
 
+pub mod support;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -7,6 +9,7 @@ use ecad_model::geometry::{Dash, Fill, Point, Shape, mil};
 use ecad_model::schematic::{FieldRole, LabelKind, Pin, SchSymbol, Sheet};
 use ecad_model::{Design, Severity};
 use legacy_pcb_tools::{Error, FileKind, identify, read_any};
+use support::has_code;
 
 fn bytes(name: &str) -> Vec<u8> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/samples/capture");
@@ -36,7 +39,7 @@ fn a_file_is_known_by_its_content() {
     // LG-CAPTURE-1.1
     let data = bytes("0000.OLB");
     assert_eq!(identify("any.name", &data), Some(FileKind::CaptureDesign));
-    let design = read("0000.OLB");
+    let design = read_any("0000.OLB", &data).unwrap();
     assert_eq!(design.source.generator.as_deref(), Some("OrCAD Capture"));
     assert_eq!(design.source.version.as_deref(), Some("3.2"));
 }
@@ -44,11 +47,7 @@ fn a_file_is_known_by_its_content() {
 #[test]
 fn drawings_have_the_points_and_the_lines_of_the_library() {
     // LG-CAPTURE-3.1, LG-CAPTURE-3.2: the numbers are those of the XML files beside the libraries.
-    let shape = |name: &str| {
-        let design = read(name);
-        let symbol = design.symbols.first().unwrap().clone();
-        symbol.graphics.first().unwrap().clone()
-    };
+    let shape = |name: &str| read(name).symbols[0].graphics[0].clone();
     let line = shape("0000.OLB");
     let (start, end) = (at(10, -20), at(20, -40));
     assert_eq!(line.shape, Shape::Line { start, end });
@@ -304,8 +303,9 @@ fn damaged_files_do_not_panic() {
             state ^= state << 5;
             state as usize % below
         };
+        let mut damaged = Vec::new();
         for _ in 0..150 {
-            let mut damaged = whole.clone();
+            damaged.clone_from(&whole);
             for _ in 0..12 {
                 let at = next(damaged.len() - 512) + 512;
                 damaged[at] = u8::try_from(next(256)).unwrap();
@@ -322,7 +322,7 @@ fn damaged_files_do_not_panic() {
 fn an_item_that_cannot_be_read_does_not_take_the_page_with_it() {
     // LG-CAPTURE-6.2
     let whole = bytes("breakout-power.DSN");
-    let before = read("breakout-power.DSN");
+    let before = read_any("breakout-power.DSN", &whole).unwrap();
     let name = b"\x0D\x00L_TRXFE_RESET\0";
     let places = whole.windows(name.len()).enumerate();
     let places = places.filter_map(|(at, bytes)| (bytes == name).then_some(at));
@@ -331,8 +331,7 @@ fn an_item_that_cannot_be_read_does_not_take_the_page_with_it() {
         let mut data = whole.clone();
         data[at..at + 2].fill(0xFF);
         let design = read_any("cut.DSN", &data).ok()?;
-        let mut notes = design.diagnostics.iter();
-        notes.any(|n| n.code == "orcad.sch.item").then_some(design)
+        has_code(&design, "orcad.sch.item").then_some(design)
     });
     let designs: Vec<Design> = without_name.collect();
     assert_eq!(designs.len(), 1);
@@ -346,12 +345,8 @@ fn an_item_that_cannot_be_read_does_not_take_the_page_with_it() {
 fn a_record_of_a_symbol_that_cannot_be_read_is_told() {
     // LG-CAPTURE-6.2: the length of a pin's name no longer fits, so the pin is lost and its symbol stays.
     let whole = bytes("avalon-parts.OLB");
-    let before = read("avalon-parts.OLB");
-    let told = |design: &Design| {
-        let mut notes = design.diagnostics.iter();
-        notes.any(|n| n.code == "orcad.lib.symbol")
-    };
-    assert!(!told(&before));
+    let before = read_any("avalon-parts.OLB", &whole).unwrap();
+    assert!(!has_code(&before, "orcad.lib.symbol"));
     let without_name = |name: &str| {
         let length = u16::try_from(name.len()).unwrap().to_le_bytes();
         let name = [&length[..], name.as_bytes(), b"\0"].concat();
@@ -366,6 +361,6 @@ fn a_record_of_a_symbol_that_cannot_be_read_is_told() {
         assert_eq!(design.symbols.len(), before.symbols.len());
         let pins = |design: &Design| design.symbols[symbol].pins.len();
         assert_eq!(pins(&design) + 1, pins(&before), "{name}");
-        assert!(told(&design), "{name}");
+        assert!(has_code(&design, "orcad.lib.symbol"), "{name}");
     }
 }

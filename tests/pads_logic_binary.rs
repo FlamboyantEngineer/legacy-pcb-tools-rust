@@ -1,9 +1,12 @@
 //! Builds a small binary PADS Logic file, record by record, and reads it as a user of the library does. The design is
 //! the second sheet of the text sample.
 
+pub mod support;
+
 use ecad_model::Design;
 use ecad_model::schematic::Sheet;
 use legacy_pcb_tools::{Error, FileKind, identify, read_any};
+use support::{read_with_byte, sheet};
 
 /// A place in mils.
 type Place = (i32, i32);
@@ -419,10 +422,6 @@ fn read(bytes: &[u8]) -> Design {
     read_any("blinker.sch", bytes).unwrap()
 }
 
-fn sheet(design: &Design, index: usize) -> &Sheet {
-    &design.schematic.as_ref().unwrap().sheets[index]
-}
-
 #[test]
 fn the_binary_file_gives_the_sheet_of_the_text_file() {
     // LG-PSCH-7.1
@@ -469,7 +468,7 @@ fn a_damaged_object_is_told() {
 #[test]
 fn damaged_binary_files_do_not_panic() {
     // LG-PSCH-1.5
-    let bytes = file(13, &[1, 0, 0, 0]);
+    let mut bytes = file(13, &[1, 0, 0, 0]);
     for end in (0..bytes.len()).step_by(17) {
         let cut = read_any("cut.sch", &bytes[..end]);
         assert!(cut.is_err(), "{end}");
@@ -480,9 +479,7 @@ fn damaged_binary_files_do_not_panic() {
         symbols.map(|symbol| symbol.pins.len()).sum()
     };
     for at in 32..bytes.len() {
-        let mut bytes = bytes.clone();
-        bytes[at] ^= 0xFF;
-        if let Ok(design) = read_any("hit.sch", &bytes) {
+        if let Ok(design) = read_with_byte("hit.sch", &mut bytes, at, |b| !b) {
             assert!(pins(&design) < 1000, "{at}");
         }
     }

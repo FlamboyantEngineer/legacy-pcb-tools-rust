@@ -1,5 +1,8 @@
 //! Reads small drawings that the tests write, in the layout of each release.
 
+#[path = "../support/mod.rs"]
+pub mod support;
+
 mod drawing;
 
 use drawing::{BOARD, CIRCLE, Code, Drawing, Key, NM_PER_MIL, RECT, SYMBOL, Shape};
@@ -8,6 +11,7 @@ use ecad_model::geometry::HAlign;
 use ecad_model::layer::Side;
 use ecad_model::{Board, Design, Layer, Point};
 use legacy_pcb_tools::{Error, read_any};
+use support::{codes, read_with_byte};
 
 const RELEASES: [u16; 6] = [162, 166, 172, 174, 181, 190];
 
@@ -53,11 +57,6 @@ fn board(drawing: &Drawing) -> Board {
     let design = open(drawing);
     assert!(design.diagnostics.is_empty(), "{:?}", design.diagnostics);
     design.board.expect("a board")
-}
-
-fn codes(design: &Design) -> Vec<&str> {
-    let codes = design.diagnostics.iter().map(|d| d.code.as_str());
-    codes.collect()
 }
 
 /// A part with one square pad in the top layer and one round pad through the board, 50 to each side of its middle.
@@ -718,16 +717,16 @@ fn full(release: u16) -> Vec<u8> {
 fn damaged_drawings_do_not_panic() {
     // LG-ALLEGRO-1.4
     let mut opened = 0;
-    for bytes in [full(166), full(181), symbol(174).bytes()] {
+    for mut bytes in [full(166), full(181), symbol(174).bytes()] {
         for len in (0..bytes.len()).step_by(61) {
             opened += usize::from(read_any("cut.brd", &bytes[..len]).is_ok());
         }
         // The header is mostly empty, so the bytes there come first and the ones of the blocks all.
         let header = (0..0x400).step_by(3);
         for at in header.chain(0x1200..bytes.len()) {
-            let mut damaged = bytes.clone();
-            damaged[at] ^= [0x01, 0x80, 0xFF][at % 3];
-            opened += usize::from(read_any("flip.brd", &damaged).is_ok());
+            let mask = [0x01, 0x80, 0xFF][at % 3];
+            let read = read_with_byte("flip.brd", &mut bytes, at, |b| b ^ mask);
+            opened += usize::from(read.is_ok());
         }
     }
     assert!(opened > 1000, "only {opened} opened");
