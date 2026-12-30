@@ -46,6 +46,10 @@ fn alone(kind: FoundKind, path: &str) -> (FoundKind, Vec<String>) {
     (kind, vec![path.to_owned()])
 }
 
+fn kinds(designs: &[FoundDesign]) -> Vec<(&str, FoundKind)> {
+    designs.iter().map(|d| (d.path.as_str(), d.kind)).collect()
+}
+
 #[test]
 fn only_distinct_candidate_paths_are_inspected_in_order() {
     // LG-CORE-2.1
@@ -75,6 +79,19 @@ fn a_file_probe_preserves_partial_headers_and_binary_release_words() {
     assert_eq!(designs[0].format, SourceFormat::OrCad);
     assert!(!may_be_design("other.dsn", b"(pcb demo)"));
     assert!(!may_be_design("short.txt", b" *PAD"));
+}
+
+#[test]
+fn binary_pads_files_are_found_under_text_export_names() {
+    // LG-CORE-2.1, LG-CORE-2.6
+    let board = include_bytes!("samples/pads-layout/arcs.pcb");
+    let mut sheet = [0; 32];
+    sheet[..4].copy_from_slice(&[0, 0xFE, 13, 0]);
+    let (_, designs) = discover(&[("amp.asc", board), ("amp.txt", &sheet)]);
+    assert_eq!(kinds(&designs), [("amp.asc", WithoutProject)]);
+    assert_eq!(designs[0].files, ["amp.asc", "amp.txt"]);
+    assert_eq!(designs[0].format, SourceFormat::Pads);
+    assert!(!may_be_design("notes.txt", b"\0\0something"));
 }
 
 #[test]
@@ -141,8 +158,10 @@ fn a_file_that_is_locked_is_found_by_its_name() {
         Err(std::io::ErrorKind::PermissionDenied.into())
     };
     let designs = find_designs(&["amp.brd", "notes.txt", "own.lbr"], &mut { locked });
-    let kinds: Vec<_> = designs.iter().map(|d| (d.path.as_str(), d.kind)).collect();
-    assert_eq!(kinds, [("amp.brd", Document), ("own.lbr", Library)]);
+    assert_eq!(
+        kinds(&designs),
+        [("amp.brd", Document), ("own.lbr", Library)]
+    );
     let error = open_design(&designs[0], &mut { locked }, &DesignOptions::default());
     assert!(matches!(error, Err(Error::Unreadable(why)) if why.contains("amp.brd")));
 }
@@ -156,14 +175,13 @@ fn a_library_of_pads_is_one_under_any_name() {
         ("b/blinker.txt", PADS_SHEET),
         ("b/decals.asc", b"*PADS-LIBRARY-PCB-DECALS-V9*\n\n*END*\n"),
     ]);
-    let kinds: Vec<_> = designs.iter().map(|d| (d.path.as_str(), d.kind)).collect();
     let expected = [
         ("a/amp.pcb", Document),
         ("a/parts.txt", Library),
         ("b/blinker.txt", Document),
         ("b/decals.asc", Library),
     ];
-    assert_eq!(kinds, expected);
+    assert_eq!(kinds(&designs), expected);
 }
 
 #[test]
@@ -348,6 +366,26 @@ fn a_pair_opens_as_one_design() {
     assert_eq!(design.source.format, SourceFormat::Pads);
     assert_eq!(design.source.board_file.as_deref(), Some("a/x.asc"));
     assert_eq!(loaded.read, ["a/x.DSN", "a/x.asc"]);
+}
+
+#[test]
+fn paired_variants_keep_board_names_and_the_first_new_schematic_name() {
+    // LG-CORE-2.4
+    let board = br#"<eagle version="9.6"><drawing><board><variantdefs>
+        <variantdef name="Lite"/><variantdef name="OEM"/>
+        </variantdefs></board></drawing></eagle>"#;
+    let sheet = br#"<eagle version="9.6"><drawing><schematic><variantdefs>
+        <variantdef name="lite"/><variantdef name="Full"/><variantdef name="FULL"/>
+        </variantdefs><sheets><sheet/></sheets></schematic></drawing></eagle>"#;
+    let (mut upload, designs) = discover(&[("x.brd", board), ("x.sch", sheet)]);
+    let loaded = open_design(&designs[0], &mut upload, &DesignOptions::default()).unwrap();
+    let names: Vec<_> = loaded
+        .design
+        .variants
+        .iter()
+        .map(|v| v.name.as_str())
+        .collect();
+    assert_eq!(names, ["Lite", "OEM", "Full"]);
 }
 
 #[test]

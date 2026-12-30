@@ -6,7 +6,7 @@ pub mod support;
 use ecad_model::Design;
 use ecad_model::schematic::Sheet;
 use legacy_pcb_tools::{Error, FileKind, identify, read_any};
-use support::{read_with_byte, sheet};
+use support::{Record, read_with_byte, sheet};
 
 /// A place in mils.
 type Place = (i32, i32);
@@ -15,20 +15,7 @@ type Piece = (u8, u8, &'static [Place]);
 /// The net, the two ends and the corners.
 type Connection = (u32, u16, u16, &'static [Place]);
 
-/// A record of a fixed length whose fields are set by their places.
-#[derive(Clone)]
-struct Record(Vec<u8>);
-
 impl Record {
-    fn new(len: usize) -> Self {
-        Self(vec![0; len])
-    }
-
-    fn bytes(mut self, at: usize, bytes: &[u8]) -> Self {
-        self.0[at..at + bytes.len()].copy_from_slice(bytes);
-        self
-    }
-
     fn byte(self, at: usize, value: u8) -> Self {
         self.bytes(at, &[value])
     }

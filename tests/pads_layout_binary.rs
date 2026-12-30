@@ -8,7 +8,7 @@ use ecad_model::board::{Board, PadKind, PadShape, TextRole};
 use ecad_model::geometry::{Point, Shape};
 use ecad_model::layer::{Layer, LayerSpan, Side};
 use legacy_pcb_tools::{Error, FileKind, identify, read_any};
-use support::{codes, has_code, named_layer, read_with_byte};
+use support::{Record as Row, codes, has_code, named_layer, read_with_byte};
 
 const REAL: &[u8] = include_bytes!("samples/pads-layout/arcs.pcb");
 const REAL_TEXT: &[u8] = include_bytes!("samples/pads-layout/arcs.asc");
@@ -26,20 +26,7 @@ const ORDER: [usize; 47] = [
     28, 29, 49, 51, 50, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 67, 68, 69,
 ];
 
-/// One record: numbers at their places.
-#[derive(Clone)]
-struct Row(Vec<u8>);
-
 impl Row {
-    fn new(size: usize) -> Self {
-        Self(vec![0; size])
-    }
-
-    fn bytes(mut self, at: usize, bytes: &[u8]) -> Self {
-        self.0[at..at + bytes.len()].copy_from_slice(bytes);
-        self
-    }
-
     fn ints(self, at: usize, values: &[i32]) -> Self {
         let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
         self.bytes(at, &bytes)

@@ -4,6 +4,25 @@ use ecad_model::schematic::{Schematic, Sheet};
 use ecad_model::{Board, Design, Layer, Point};
 use legacy_pcb_tools::{Error, read_any};
 
+/// A fixed-length record in a PADS Layout or Logic test file.
+#[derive(Clone)]
+pub struct Record(pub(crate) Vec<u8>);
+
+impl Record {
+    /// Start with all fields zeroed.
+    #[must_use]
+    pub fn new(size: usize) -> Self {
+        Self(vec![0; size])
+    }
+
+    /// Set a field at its byte offset.
+    #[must_use]
+    pub fn bytes(mut self, at: usize, bytes: &[u8]) -> Self {
+        self.0[at..at + bytes.len()].copy_from_slice(bytes);
+        self
+    }
+}
+
 /// Diagnostic codes in the order the file produced them.
 pub fn codes(design: &Design) -> Vec<&str> {
     design.diagnostics.iter().map(|d| d.code.as_str()).collect()
