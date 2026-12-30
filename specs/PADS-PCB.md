@@ -10,7 +10,7 @@ What the boards (`.asc`, `.pcb`) and decal libraries (`.d`) of PADS Layout becom
   An unknown code page with non-ASCII text gives the warning `pads.pcb.code-page`.
 - **1.2** Text boards of version 3 and later are read. The version decides on columns: a line style after the width of a piece since 9.4, and since 9 a line with the font before each text and a corner after the size of a pad. The versions that are years, such as 2005, are older than 9 in this. Versions below 3 give `pads.pcb.version`. Files of versions 5, 9, 9.4, 9.5, 10, 2005 and 2007 were at hand; 3 and 4 follow the manual.
 - **1.3** The first line names the unit: `BASIC` (1/38100 mil), `MILS`, `METRIC` or `INCHES`. A decal has its own unit letter, `I` or `M`, except in a file in basic units. A file with another unit is an error.
-- **1.4** No bytes stop the reader or make it take memory that the file does not justify. Coordinates end at 3 m. A text file that ends early gives what is there. A binary board needs its end, where the layers are.
+- **1.4** No bytes stop the reader or make it take memory that the file does not justify. Coordinates end at 3 m. A text file that ends early gives what is there. A binary board cut short before the end of the layer table (69) gives `Error::Damaged` once its directory can be read, even when the first layer name is readable.
 - **1.5** A line without a known meaning gives `pads.pcb.unknown-line` with the line.
 - **1.6** The name of a section has a star at both ends, and only capitals between them. What a text says is never the name of a section, even when it looks like one.
 

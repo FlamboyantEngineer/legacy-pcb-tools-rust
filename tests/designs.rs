@@ -235,6 +235,33 @@ fn pair_priority_and_path_order_resolve_competing_candidates() {
 }
 
 #[test]
+fn all_three_pairing_rules_keep_board_order_and_leave_each_other_file_once() {
+    // LG-CORE-2.1, LG-CORE-2.2, LG-CORE-2.3
+    use FileKind::{AllegroDrawing, CaptureDesign, PadsLayout};
+    let files = [
+        ("z/CLOCK.DSN", CaptureDesign),
+        ("z/clock.brd", AllegroDrawing),
+        ("a/drawing.dsn", CaptureDesign),
+        ("b/out/Power.V2.PCB", PadsLayout),
+        ("a/layout.brd", AllegroDrawing),
+        ("b/power.v2.dsn", CaptureDesign),
+        ("b/Power.V2.olb", CaptureDesign),
+        ("a/drawing.dsn", CaptureDesign),
+        ("00.brd", AllegroDrawing),
+    ];
+    assert_eq!(
+        found(&files),
+        [
+            pair("a/layout.brd", "a/drawing.dsn"),
+            pair("b/out/Power.V2.PCB", "b/power.v2.dsn"),
+            pair("z/clock.brd", "z/CLOCK.DSN"),
+            alone(Document, "00.brd"),
+            alone(Library, "b/Power.V2.olb"),
+        ]
+    );
+}
+
+#[test]
 fn files_that_may_not_belong_together_stay_alone() {
     // LG-CORE-2.2
     use FileKind::{AllegroDrawing, CaptureDesign};

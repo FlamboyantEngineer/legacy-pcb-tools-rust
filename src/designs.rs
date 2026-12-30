@@ -57,8 +57,12 @@ fn suffix(path: &str) -> &str {
         .map_or("", |(_, ending)| ending)
 }
 
-fn extension(path: &str) -> String {
-    suffix(path).to_ascii_lowercase()
+fn design_extension(path: &str) -> Option<&'static str> {
+    let endings = [
+        "brd", "dra", "dsn", "olb", "sch", "lbr", "pcb", "asc", "txt", "d", "c", "p",
+    ];
+    let ending = suffix(path);
+    endings.into_iter().find(|e| ending.eq_ignore_ascii_case(e))
 }
 
 fn file_name(path: &str) -> &str {
@@ -69,10 +73,9 @@ fn folder(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(folder, _)| folder)
 }
 
-fn stem(path: &str) -> String {
+fn stem(path: &str) -> &str {
     let name = file_name(path);
-    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
-    stem.to_lowercase()
+    name.rsplit_once('.').map_or(name, |(stem, _)| stem)
 }
 
 /// Whether the name of a file is one that the programs give to their designs and libraries.
@@ -86,11 +89,7 @@ fn stem(path: &str) -> String {
 /// assert!(!has_design_name("Amp.kicad_pcb"));
 /// ```
 pub fn has_design_name(path: &str) -> bool {
-    let endings = [
-        "brd", "dra", "dsn", "olb", "sch", "lbr", "pcb", "asc", "txt", "d", "c", "p",
-    ];
-    let ending = suffix(path);
-    endings.iter().any(|e| ending.eq_ignore_ascii_case(e))
+    design_extension(path).is_some()
 }
 
 /// Whether a file can be a design or a library, by its name and its first [`DESIGN_START`] bytes, or all when it has fewer.
@@ -103,11 +102,11 @@ pub fn has_design_name(path: &str) -> bool {
 /// assert!(!may_be_design("main.c", b"#include <stdio.h>"));
 /// ```
 pub fn may_be_design(path: &str, start: &[u8]) -> bool {
-    if !has_design_name(path) {
+    let Some(ending) = design_extension(path) else {
         return false;
-    }
+    };
     let text = crate::text::start(start);
-    match extension(path).as_str() {
+    match ending {
         // With much leading space, the header may straddle the end of the probe.
         "asc" | "txt" | "d" | "c" | "p" => [b"!PADS-", b"*PADS-"].iter().any(|prefix| {
             text.starts_with(*prefix) || (start.len() == DESIGN_START && prefix.starts_with(text))
@@ -119,7 +118,7 @@ pub fn may_be_design(path: &str, start: &[u8]) -> bool {
 
 /// What a file that cannot be read is likely to be, by a name that only these programs use.
 fn kind_by_name(path: &str) -> Option<FileKind> {
-    Some(match extension(path).as_str() {
+    Some(match design_extension(path)? {
         "brd" | "dra" => FileKind::AllegroDrawing,
         "dsn" | "olb" => FileKind::CaptureDesign,
         "lbr" => FileKind::EagleLibrary,
@@ -193,31 +192,25 @@ pub fn find_designs_with<P: AsRef<str>>(
         Some(File {
             path,
             folder: folder(path),
-            stem: stem(path),
+            stem: stem(path).to_lowercase(),
             kind,
             role,
         })
     });
     let files: Vec<File<'_>> = files.collect();
-    let pairs = pairs(&files);
-    let paired: BTreeSet<&str> = pairs
-        .iter()
-        .flat_map(|(board, schematic)| [board.path, schematic.path])
-        .collect();
-    let of_pair = |(board, schematic): &(&File<'_>, &File<'_>)| {
-        let name = file_name(board.path);
-        FoundDesign {
+    let paired = partners(&files);
+    let all = files.iter().zip(&paired);
+    let pairs = all.clone().filter_map(|(board, &partner)| {
+        let schematic = partner.filter(|file| file.role == Role::Schematic)?;
+        Some(FoundDesign {
             format: board.kind.format(),
             kind: FoundKind::WithoutProject,
             path: board.path.to_owned(),
-            name: name
-                .rsplit_once('.')
-                .map_or(name, |(stem, _)| stem)
-                .to_owned(),
+            name: stem(board.path).to_owned(),
             files: vec![board.path.to_owned(), schematic.path.to_owned()],
-        }
-    };
-    let alone = files.iter().filter(|file| !paired.contains(file.path));
+        })
+    });
+    let alone = all.filter_map(|(file, partner)| partner.is_none().then_some(file));
     let alone = alone.map(|file| FoundDesign {
         format: file.kind.format(),
         kind: match file.role {
@@ -228,7 +221,7 @@ pub fn find_designs_with<P: AsRef<str>>(
         name: file_name(file.path).to_owned(),
         files: vec![file.path.to_owned()],
     });
-    pairs.iter().map(of_pair).chain(alone).collect()
+    pairs.chain(alone).collect()
 }
 
 /// Index a schematic by folder or name only if exactly one board and one schematic have it.
@@ -238,14 +231,15 @@ fn unique<'f>(
 ) -> HashMap<&'f str, usize> {
     let mut counts = HashMap::new();
     for (i, file) in files.iter().enumerate() {
+        if file.role == Role::Library {
+            continue;
+        }
         let (boards, schematics, at) = counts.entry(key(file)).or_insert((0_usize, 0_usize, 0));
-        match file.role {
-            Role::Board => *boards += 1,
-            Role::Schematic => {
-                *schematics += 1;
-                *at = i;
-            }
-            Role::Library => {}
+        if file.role == Role::Board {
+            *boards += 1;
+        } else {
+            *schematics += 1;
+            *at = i;
         }
     }
     counts
@@ -254,8 +248,17 @@ fn unique<'f>(
         .collect()
 }
 
-/// The boards with their schematics, in the order of the boards.
-fn pairs<'f, 'a>(files: &'f [File<'a>]) -> Vec<(&'f File<'a>, &'f File<'a>)> {
+/// Record both ends by file index so pairs and individual files keep path order across all three rules.
+fn partners<'f, 'a>(files: &'f [File<'a>]) -> Vec<Option<&'f File<'a>>> {
+    let mut paired = vec![None; files.len()];
+    let mut boards: Vec<_> = files
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| f.role == Role::Board)
+        .collect();
+    if boards.is_empty() {
+        return paired;
+    }
     let is_inside = |inner: &str, outer: &str| {
         let rest = inner.strip_prefix(outer);
         outer.is_empty() || rest.is_some_and(|rest| rest.starts_with('/'))
@@ -270,33 +273,34 @@ fn pairs<'f, 'a>(files: &'f [File<'a>]) -> Vec<(&'f File<'a>, &'f File<'a>)> {
             exact.entry(key(file)).or_insert_with(Vec::new).push(i);
         }
     }
-    let mut boards: Vec<_> = files.iter().filter(|f| f.role == Role::Board).collect();
-    let mut used = vec![false; files.len()];
-    let mut found = Vec::new();
     let mut join = |candidate: &mut dyn FnMut(&'f File<'a>) -> Option<usize>| {
-        boards.retain(|&board| {
+        boards.retain(|&(i, board)| {
             let Some(at) = candidate(board) else {
                 return true;
             };
-            if used[at] || eagle(board) != eagle(&files[at]) {
+            if paired[at].is_some() || eagle(board) != eagle(&files[at]) {
                 return true;
             }
-            used[at] = true;
-            found.push((board, &files[at]));
+            paired[at] = Some(board);
+            paired[i] = Some(&files[at]);
             false
         });
+        boards.is_empty()
     };
-    join(&mut |board| exact.get_mut(&key(board))?.pop());
+    if exact.is_empty() || join(&mut |board| exact.get_mut(&key(board))?.pop()) {
+        return paired;
+    }
     let names = unique(files, |f| &f.stem);
-    join(&mut |board| {
+    let done = join(&mut |board| {
         let at = *names.get(board.stem.as_str())?;
         let folder = files[at].folder;
         (is_inside(folder, board.folder) || is_inside(board.folder, folder)).then_some(at)
     });
-    let folders = unique(files, |f| f.folder);
-    join(&mut |board| folders.get(board.folder).copied());
-    found.sort_by_key(|(board, _)| board.path);
-    found
+    if !done {
+        let folders = unique(files, |f| f.folder);
+        join(&mut |board| folders.get(board.folder).copied());
+    }
+    paired
 }
 
 /// What [`open_design`] reads.

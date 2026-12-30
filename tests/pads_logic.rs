@@ -167,6 +167,23 @@ fn unknown_sections_and_a_missing_end_are_told() {
 }
 
 #[test]
+fn the_end_mark_in_a_text_or_a_comment_does_not_end_the_file() {
+    // LG-PSCH-1.4
+    let head = "*PADS-LOGIC-V9.0*\n*SHT* 1 A -1 $$$NONE\n";
+    for tail in [
+        "*REMARK* No *END* here",
+        "*TEXT*\n100 100 0 0 100 10\n*END*",
+    ] {
+        let text = format!("{head}{tail}\n");
+        let design = read_any("a.txt", text.as_bytes()).unwrap();
+        assert!(notes(&design).iter().any(|n| n.0 == "pads.sch.truncated"));
+        let complete = format!("{text}*END*");
+        let design = read_any("a.txt", complete.as_bytes()).unwrap();
+        assert!(!notes(&design).iter().any(|n| n.0 == "pads.sch.truncated"));
+    }
+}
+
+#[test]
 fn sheets_have_names_paper_and_title_fields() {
     // LG-PSCH-2.1 LG-PSCH-2.4
     let design = blinker();

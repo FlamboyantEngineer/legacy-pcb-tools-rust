@@ -577,11 +577,21 @@ fn a_real_board_is_the_same_in_both_forms() {
 
 // LG-PPCB-1.4
 #[test]
+fn a_table_must_fit_in_the_file() {
+    let mut file = built();
+    let size = 6 + 2 * 16 + 8;
+    file[size..size + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert_eq!(identify("x.pcb", &file), Some(FileKind::PadsLayout));
+    assert!(matches!(read_any("x.pcb", &file), Err(Error::Damaged(_))));
+}
+
+// LG-PPCB-1.4
+#[test]
 fn a_binary_file_that_ends_early_never_stops_the_reader() {
     let file = built();
     for end in 0..file.len() {
         let read = read_any("a.pcb", &file[..end]);
-        assert!(read.is_err() || end + 480 >= file.len());
+        assert!(read.is_err(), "board cut at {end} of {}", file.len());
     }
     for end in (0..REAL.len()).step_by(997) {
         // The layers come after everything else that is read, so what can be opened is complete.

@@ -63,7 +63,8 @@ read a file into the types of `data.rs`, and `map/` turns those into the model. 
   told. A UTF-8 header (CP65001) is also recognised. An explicit legacy code page takes precedence even when the
   bytes would make a valid UTF-8 string.
 - **LG-PSCH-1.4** A section that is not known, or a missing end mark, is told and does not stop the reader. What a text
-  says is never a section, even when it is `*DNP*`.
+  says is never a section, even when it is `*DNP*`. Only an `*END*` section ends the schematic. The same characters in
+  a text or a comment do not prevent the warning `pads.sch.truncated`.
 - **LG-PSCH-1.5** Damaged files and absurd numbers neither panic nor use more time or memory than the file explains.
   Items of a binary file that many others name again and again have a limit, with a note.
 
