@@ -1,6 +1,6 @@
 //! Which designs there are among many files, and opening one of them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use ecad_model::files::{FoundDesign, FoundKind, Loaded, SourceFiles, Tracked};
 use ecad_model::{Design, Diagnostic, SourceFormat};
@@ -105,6 +105,10 @@ pub fn may_be_design(path: &str, start: &[u8]) -> bool {
     let Some(ending) = design_extension(path) else {
         return false;
     };
+    // Binary PADS Logic and Layout files can have the names of text exports.
+    if matches!(start, [0, 0xFE | 0xFF, ..]) {
+        return true;
+    }
     let text = crate::text::start(start);
     match ending {
         // With much leading space, the header may straddle the end of the probe.
@@ -269,10 +273,12 @@ fn partners<'f, 'a>(files: &'f [File<'a>]) -> Vec<Option<&'f File<'a>>> {
     let eagle = |f: &File<'_>| f.kind.format() == SourceFormat::Eagle;
     let key = |f: &'f File<'a>| (f.folder, f.stem.as_str(), eagle(f));
     let mut exact = HashMap::new();
+    let mut schematics = 0_usize;
     // Pop the first matching schematic in path order, even with case variants.
     for (i, file) in files.iter().enumerate().rev() {
         if file.role == Role::Schematic {
             exact.entry(key(file)).or_insert_with(Vec::new).push(i);
+            schematics += 1;
         }
     }
     let mut join = |candidate: &mut dyn FnMut(&'f File<'a>) -> Option<usize>| {
@@ -285,9 +291,10 @@ fn partners<'f, 'a>(files: &'f [File<'a>]) -> Vec<Option<&'f File<'a>>> {
             }
             paired[at] = Some(board);
             paired[i] = Some(&files[at]);
+            schematics -= 1;
             false
         });
-        boards.is_empty()
+        boards.is_empty() || schematics == 0
     };
     // Move each index into its search so it is freed before the next one is built.
     if exact.is_empty() || join(&mut move |board| exact.get_mut(&key(board))?.pop()) {
@@ -393,10 +400,19 @@ fn join(design: &mut Design, other: Design) {
     design.schematic = design.schematic.take().or(other.schematic);
     design.footprints.extend(other.footprints);
     design.symbols.extend(other.symbols);
-    for variant in other.variants {
-        if design.variant(&variant.name).is_none() {
-            design.variants.push(variant);
-        }
+    if !other.variants.is_empty() {
+        // Match Design::variant without searching the growing list for each schematic variant.
+        let mut names: HashSet<_> = design
+            .variants
+            .iter()
+            .map(|v| v.name.to_ascii_lowercase())
+            .collect();
+        design.variants.extend(
+            other
+                .variants
+                .into_iter()
+                .filter(|v| names.insert(v.name.to_ascii_lowercase())),
+        );
     }
     design.diagnostics.extend(other.diagnostics);
 }
