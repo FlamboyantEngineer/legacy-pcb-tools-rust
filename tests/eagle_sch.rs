@@ -1,15 +1,17 @@
 //! Reads small EAGLE schematics written for these tests, as a user of the library does.
 
+pub mod support;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use ecad_model::Point;
 use ecad_model::geometry::{Coord, Shape};
 use ecad_model::schematic::{
-    FieldRole, LabelKind, LabelShape, Pin, PinDecoration, PinElectrical, SchSymbol, Schematic,
-    Sheet,
+    FieldRole, LabelKind, LabelShape, Pin, PinDecoration, PinElectrical, SchSymbol, Sheet,
 };
 use ecad_model::{Design, Severity};
 use legacy_pcb_tools::read_any;
+use support::{codes, mm, schematic};
 
 const MM: Coord = 1_000_000;
 
@@ -74,21 +76,9 @@ fn read(name: &str, text: &str) -> Design {
     read_any(name, text.as_bytes()).unwrap()
 }
 
-fn schematic(design: &Design) -> &Schematic {
-    design.schematic.as_ref().unwrap()
-}
-
-fn codes(design: &Design) -> Vec<&str> {
-    design.diagnostics.iter().map(|d| d.code.as_str()).collect()
-}
-
 fn part<'a>(sheet: &'a Sheet, designator: &str) -> &'a SchSymbol {
     let mut symbols = sheet.symbols.iter();
     symbols.find(|s| s.designator == designator).unwrap()
-}
-
-fn mm(x: f64, y: f64) -> Point {
-    Point::from_f64(x * MM as f64, y * MM as f64)
 }
 
 fn is_on(p: Point, [a, b]: [Point; 2]) -> bool {
@@ -463,7 +453,7 @@ fn module_instances_have_sheets_and_names_of_their_own() {
     let names: Vec<_> = sheets.iter().map(|s| s.name.as_str()).collect();
     assert_eq!(names, ["top", "P", "Q", "P:X", "P:Y"]);
     assert_eq!(schematic(&design).instances.len(), 5);
-    assert_eq!(codes(&design), [""; 0]);
+    assert!(design.diagnostics.is_empty(), "{:?}", design.diagnostics);
 }
 
 #[test]
@@ -609,8 +599,9 @@ fn damaged_files_do_not_panic() {
             assert!(survives("cut.sch", &text.as_bytes()[..end]));
         }
         let mut seed = 7_u64;
+        let mut bytes = text.as_bytes().to_vec();
         for _ in 0..400 {
-            let mut bytes = text.clone().into_bytes();
+            bytes.copy_from_slice(text.as_bytes());
             for _ in 0..3 {
                 seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
                 let at = (seed >> 33) as usize % bytes.len();

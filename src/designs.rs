@@ -1,6 +1,6 @@
 //! Which designs there are among many files, and opening one of them.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 
 use ecad_model::files::{FoundDesign, FoundKind, Loaded, SourceFiles, Tracked};
 use ecad_model::{Design, Diagnostic, SourceFormat};
@@ -181,11 +181,13 @@ pub fn find_designs_with<P: AsRef<str>>(
     paths: &[P],
     mut kind_of: impl FnMut(&str) -> Option<FileKind>,
 ) -> Vec<FoundDesign> {
-    let paths: BTreeSet<&str> = paths
+    let mut paths: Vec<&str> = paths
         .iter()
         .map(AsRef::as_ref)
         .filter(|path| has_design_name(path))
         .collect();
+    paths.sort_unstable();
+    paths.dedup();
     let files = paths.into_iter().filter_map(|path| {
         let kind = kind_of(path)?;
         let role = kind.role(path);
@@ -224,11 +226,11 @@ pub fn find_designs_with<P: AsRef<str>>(
     pairs.chain(alone).collect()
 }
 
-/// Index a schematic by folder or name only if exactly one board and one schematic have it.
+/// Look up a schematic only if exactly one board and one schematic have this folder or name.
 fn unique<'f>(
     files: &'f [File<'_>],
     key: impl Fn(&'f File<'_>) -> &'f str,
-) -> HashMap<&'f str, usize> {
+) -> impl Fn(&str) -> Option<usize> {
     let mut counts = HashMap::new();
     for (i, file) in files.iter().enumerate() {
         if file.role == Role::Library {
@@ -242,10 +244,10 @@ fn unique<'f>(
             *at = i;
         }
     }
-    counts
-        .into_iter()
-        .filter_map(|(key, (b, s, at))| (b == 1 && s == 1).then_some((key, at)))
-        .collect()
+    move |key| match counts.get(key) {
+        Some(&(1, 1, at)) => Some(at),
+        _ => None,
+    }
 }
 
 /// Record both ends by file index so pairs and individual files keep path order across all three rules.
@@ -287,18 +289,19 @@ fn partners<'f, 'a>(files: &'f [File<'a>]) -> Vec<Option<&'f File<'a>>> {
         });
         boards.is_empty()
     };
-    if exact.is_empty() || join(&mut |board| exact.get_mut(&key(board))?.pop()) {
+    // Move each index into its search so it is freed before the next one is built.
+    if exact.is_empty() || join(&mut move |board| exact.get_mut(&key(board))?.pop()) {
         return paired;
     }
-    let names = unique(files, |f| &f.stem);
-    let done = join(&mut |board| {
-        let at = *names.get(board.stem.as_str())?;
+    let by_name = unique(files, |f| &f.stem);
+    let done = join(&mut move |board| {
+        let at = by_name(&board.stem)?;
         let folder = files[at].folder;
         (is_inside(folder, board.folder) || is_inside(board.folder, folder)).then_some(at)
     });
     if !done {
-        let folders = unique(files, |f| f.folder);
-        join(&mut |board| folders.get(board.folder).copied());
+        let by_folder = unique(files, |f| f.folder);
+        join(&mut |board| by_folder(board.folder));
     }
     paired
 }

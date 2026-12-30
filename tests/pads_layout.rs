@@ -1,10 +1,13 @@
 //! Boards of PADS Layout in the text form, written here in the units that are easiest to read.
 
+pub mod support;
+
 use ecad_model::board::{Board, PadKind, PadShape, TextRole, ViaMask};
 use ecad_model::geometry::{Dash, HAlign, Point, Shape, VAlign};
 use ecad_model::layer::{Layer, LayerSpan, Side, StackMaterial};
 use ecad_model::{Design, Severity};
 use legacy_pcb_tools::{Error, FileKind, identify, read_any};
+use support::{has_code, mm, named_layer};
 
 const MM: i64 = 1_000_000;
 
@@ -89,14 +92,6 @@ fn pad(copper: u32, rows: &[&str], part: &str) -> ecad_model::board::Pad {
 
 const TOP_PART: &str = "U1 TYPE 10 20 0 U N 0 -1 0 -1 0";
 
-fn mm(x: f64, y: f64) -> Point {
-    Point::new((x * 1e6).round() as i64, (y * 1e6).round() as i64)
-}
-
-fn codes(design: &Design) -> Vec<&str> {
-    design.diagnostics.iter().map(|d| d.code.as_str()).collect()
-}
-
 // LG-PPCB-1.1
 #[test]
 fn a_board_is_known_by_its_first_line() {
@@ -106,7 +101,7 @@ fn a_board_is_known_by_its_first_line() {
     let design = read_any("some.asc", file).expect("an empty board");
     assert_eq!(design.source.version.as_deref(), Some("9.5"));
     assert_eq!(design.source.generator.as_deref(), Some("PADS Layout"));
-    assert!(codes(&design).contains(&"pads.pcb.no-outline"));
+    assert!(has_code(&design, "pads.pcb.no-outline"));
 }
 
 #[test]
@@ -156,7 +151,7 @@ fn units_come_from_the_first_line() {
             .expect("a board")
             .board
             .expect("a board");
-        match board.graphics.first().map(|g| g.shape.clone()) {
+        match board.graphics.first().map(|g| &g.shape) {
             Some(Shape::Line { end, .. }) => end.x,
             other => panic!("{other:?}"),
         }
@@ -187,21 +182,20 @@ fn a_line_without_a_meaning_is_reported() {
 fn layers_have_their_names_uses_and_thickness() {
     let design = design(3, LAYERS);
     let board = design.board.as_ref().expect("a board");
-    let named = |name: &str| {
-        board
-            .layers
-            .iter()
-            .find(|l| l.name == name)
-            .map(|l| l.layer)
-    };
-    assert_eq!(named("Component"), Some(Layer::TOP_COPPER));
-    assert_eq!(named("Ground"), Some(Layer::Copper(1)));
-    assert_eq!(named("Solder"), Some(Layer::BOTTOM_COPPER));
-    assert_eq!(named("Legend"), Some(Layer::Silkscreen(Side::Top)));
-    assert_eq!(named("Resist"), Some(Layer::SolderMask(Side::Top)));
+    assert_eq!(named_layer(board, "Component"), Some(Layer::TOP_COPPER));
+    assert_eq!(named_layer(board, "Ground"), Some(Layer::Copper(1)));
+    assert_eq!(named_layer(board, "Solder"), Some(Layer::BOTTOM_COPPER));
+    assert_eq!(
+        named_layer(board, "Legend"),
+        Some(Layer::Silkscreen(Side::Top))
+    );
+    assert_eq!(
+        named_layer(board, "Resist"),
+        Some(Layer::SolderMask(Side::Top))
+    );
     assert_eq!(board.copper_layer_count, 3);
     assert_eq!(board.negative_planes, [Layer::Copper(1)]);
-    assert!(codes(&design).contains(&"pads.pcb.plane"));
+    assert!(has_code(&design, "pads.pcb.plane"));
     let copper: Vec<i64> = board
         .stackup
         .iter()
@@ -236,7 +230,7 @@ fn the_board_has_an_edge_with_an_arc_and_a_round_cutout() {
     assert_eq!((bounds.min, bounds.max), (mm(10.0, 0.0), mm(30.0, 12.0)));
     let hole = board.cutouts[0].bbox();
     assert_eq!((hole.min, hole.max), (mm(14.0, 4.0), mm(16.0, 6.0)));
-    assert!(!codes(&design).contains(&"pads.pcb.no-outline"));
+    assert!(!has_code(&design, "pads.pcb.no-outline"));
 }
 
 // LG-PPCB-3.2
@@ -303,7 +297,7 @@ fn a_keepout_says_what_it_keeps_out() {
         (false, true, true)
     );
     assert_eq!(second.layer, Layer::KeepOut);
-    assert!(codes(&design).contains(&"pads.pcb.keepout-kind"));
+    assert!(has_code(&design, "pads.pcb.keepout-kind"));
 }
 
 // LG-PPCB-3.5
@@ -396,7 +390,7 @@ fn a_part_on_the_bottom_is_mirrored() {
 fn a_part_without_a_decal_is_kept_and_reported() {
     let design = design(2, "*PART* ITEMS\nR1 GONE 1 2 0 U N 0 -1 0 -1 0\n");
     assert_eq!(design.board.as_ref().expect("a board").components.len(), 1);
-    assert!(codes(&design).contains(&"pads.pcb.missing-decal"));
+    assert!(has_code(&design, "pads.pcb.missing-decal"));
 }
 
 // LG-PPCB-4.3
@@ -633,7 +627,7 @@ U2.2 U3.2
         board.tracks[1].shape,
         Shape::Arc { center, radius, .. } if center == mm(5.0, 5.0) && radius == 5 * MM
     ));
-    assert!(codes(&design).contains(&"pads.pcb.track-not-on-copper"));
+    assert!(has_code(&design, "pads.pcb.track-not-on-copper"));
     let [through, blind] = board.vias.as_slice() else {
         panic!("{:?}", board.vias)
     };
@@ -775,8 +769,8 @@ fn a_pour_without_copper_is_reported() {
     let design = design(2, outline);
     let zone = &design.board.as_ref().expect("a board").zones[0];
     assert!(zone.net.is_none() && zone.fill.is_empty());
-    assert!(codes(&design).contains(&"pads.pcb.pour-not-filled"));
-    assert!(codes(&design).contains(&"pads.pcb.void-without-fill"));
+    assert!(has_code(&design, "pads.pcb.pour-not-filled"));
+    assert!(has_code(&design, "pads.pcb.void-without-fill"));
 }
 
 /// Everything above in one file.
@@ -813,9 +807,10 @@ fn a_file_that_ends_early_never_stops_the_reader() {
 #[test]
 fn wrong_bytes_never_stop_the_reader() {
     let file = everything();
+    let mut bytes = file.as_bytes().to_vec();
     for (step, wrong) in [(7, b'9'), (11, b'\n'), (13, 0xFF), (5, b' '), (17, b'-')] {
         for start in 0..step {
-            let mut bytes = file.clone().into_bytes();
+            bytes.copy_from_slice(file.as_bytes());
             for at in (60 + start..bytes.len()).step_by(step * 9) {
                 bytes[at] = wrong;
             }

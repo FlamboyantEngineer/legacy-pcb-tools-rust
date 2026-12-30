@@ -1,11 +1,14 @@
 //! Binary boards of PADS Layout: one that is put together here, and a real one next to its export as text.
 
+pub mod support;
+
 use std::collections::BTreeMap;
 
 use ecad_model::board::{Board, PadKind, PadShape, TextRole};
 use ecad_model::geometry::{Point, Shape};
 use ecad_model::layer::{Layer, LayerSpan, Side};
 use legacy_pcb_tools::{Error, FileKind, identify, read_any};
+use support::{codes, has_code, named_layer, read_with_byte};
 
 const REAL: &[u8] = include_bytes!("samples/pads-layout/arcs.pcb");
 const REAL_TEXT: &[u8] = include_bytes!("samples/pads-layout/arcs.asc");
@@ -367,19 +370,14 @@ fn a_binary_board_is_known_by_its_directory() {
     assert_eq!(identify("board.pcb", &file[..100]), None);
     let design = read_any("board.pcb", &file).expect("a board");
     assert_eq!(design.source.version.as_deref(), Some("2026"));
-    let codes: Vec<&str> = design.diagnostics.iter().map(|d| d.code.as_str()).collect();
-    assert_eq!(codes, ["pads.pcb.binary"]);
+    assert_eq!(codes(&design), ["pads.pcb.binary"]);
     let board = design.board.expect("a board");
-    let named = |name: &str| {
-        board
-            .layers
-            .iter()
-            .find(|l| l.name == name)
-            .map(|l| l.layer)
-    };
-    assert_eq!(named("Front"), Some(Layer::TOP_COPPER));
-    assert_eq!(named("Back"), Some(Layer::BOTTOM_COPPER));
-    assert_eq!(named("Print"), Some(Layer::Silkscreen(Side::Top)));
+    assert_eq!(named_layer(&board, "Front"), Some(Layer::TOP_COPPER));
+    assert_eq!(named_layer(&board, "Back"), Some(Layer::BOTTOM_COPPER));
+    assert_eq!(
+        named_layer(&board, "Print"),
+        Some(Layer::Silkscreen(Side::Top))
+    );
     assert_eq!(board.outlines.len(), 1);
     assert_eq!(board.outlines[0].bbox().max, mm(25, 10));
 }
@@ -392,12 +390,7 @@ fn an_unknown_version_is_refused_or_reported() {
     assert!(matches!(read_any("a.pcb", &file), Err(Error::UnsupportedVersion(v)) if v == "2030"));
     file[2] = 0x23;
     let design = read_any("a.pcb", &file).expect("a board");
-    assert!(
-        design
-            .diagnostics
-            .iter()
-            .any(|d| d.code == "pads.pcb.version")
-    );
+    assert!(has_code(&design, "pads.pcb.version"));
     file[2] = 0x26;
     // One table that is longer than the directory says moves the names of the layers.
     file.splice(1200..1200, [7; 20]);
@@ -603,13 +596,11 @@ fn a_binary_file_that_ends_early_never_stops_the_reader() {
 // LG-PPCB-1.4
 #[test]
 fn wrong_bytes_in_a_binary_file_never_stop_the_reader() {
-    let file = built();
+    let mut file = built();
     let mut read = 0;
     for at in 4..file.len() {
         for wrong in [0x7F, 0xFF] {
-            let mut bytes = file.clone();
-            bytes[at] = wrong;
-            if let Ok(design) = read_any("a.pcb", &bytes) {
+            if let Ok(design) = read_with_byte("a.pcb", &mut file, at, |_| wrong) {
                 read += 1;
                 let board = design.board.expect("a board");
                 // A record has at least one byte, and the table of the parts has 184.
