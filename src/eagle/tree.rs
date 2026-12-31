@@ -66,6 +66,12 @@ impl Node {
         Some(&found.1)
     }
 
+    /// A finite number in an attribute.
+    pub fn number(&self, name: &str) -> Option<f64> {
+        let value: f64 = self.attr(name)?.trim().parse().ok()?;
+        value.is_finite().then_some(value)
+    }
+
     /// The first element inside with this name.
     pub fn child(&self, name: &str) -> Option<&Self> {
         self.children.iter().find(|c| c.name == name)

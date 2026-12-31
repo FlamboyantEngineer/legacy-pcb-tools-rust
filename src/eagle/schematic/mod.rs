@@ -10,11 +10,11 @@ mod wiring;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
+use ecad_model::Diagnostic;
 use ecad_model::schematic::{SchSymbol, Schematic};
-use ecad_model::{Diagnostic, Variant};
 
-use super::Node;
 use super::budget::Budget;
+use super::{Node, stem};
 use crate::notes::Notes;
 use drawing::Look;
 pub(super) use library::full_name;
@@ -26,13 +26,13 @@ use symbol::Values;
 /// Most sheets that the module instances of a file make.
 const MOST_SHEETS: usize = 2_000;
 
-/// The schematic of a `.sch` file, and its assembly variants.
+/// The schematic of a `.sch` file.
 pub(super) fn schematic(
     file_name: &str,
     drawing: &Node,
     schematic: &Node,
     notes: &mut Notes,
-) -> (Schematic, Vec<Variant>) {
+) -> Schematic {
     let budget = Budget::default();
     let libraries = Libraries::of(schematic, &budget);
     let modules: HashMap<&str, Definition<'_>> = schematic
@@ -44,10 +44,6 @@ pub(super) fn schematic(
         look: Look::of(drawing),
         modules,
         globals: attributes(schematic.list("attributes")),
-        variants: schematic
-            .list("variantdefs")
-            .map(|v| Variant::new(name(v)))
-            .collect(),
         shown: HashMap::new(),
         budget: &budget,
         notes,
@@ -65,7 +61,7 @@ pub(super) fn schematic(
         );
         reader.notes.add(note, "");
     }
-    (out, reader.variants)
+    out
 }
 
 /// The symbols of a library.
@@ -87,7 +83,6 @@ struct Reader<'r, 'a> {
     modules: HashMap<&'a str, Definition<'a>>,
     /// The attributes of the whole schematic.
     globals: BTreeMap<String, String>,
-    variants: Vec<Variant>,
     /// What the global labels show, see [`Shared::shown`].
     shown: HashMap<String, String>,
     budget: &'r Budget,
@@ -107,12 +102,12 @@ impl Reader<'_, '_> {
         }]);
         // How many sheets there will be, with those of the uses that wait.
         let mut promised = top.node.list("sheets").count();
+        let stem = stem(self.file_name);
         while let Some(this) = uses.pop_front() {
-            self.variants_of(&this);
             let pages = this.definition.node.list("sheets").count();
             for (i, node) in this.definition.node.list("sheets").enumerate() {
                 let values = SheetValues {
-                    stem: stem(self.file_name),
+                    stem,
                     number: i + 1,
                     count: pages,
                     headline: node.child("description").and(description(node)),
@@ -180,29 +175,6 @@ impl Reader<'_, '_> {
         }
         out
     }
-
-    /// Adds what the variants change about the parts of a scope.
-    fn variants_of(&mut self, this: &Use<'_, '_>) {
-        // Those of a module have names of their own.
-        if this.scope.is_module() {
-            return;
-        }
-        for part in this.definition.node.list("parts") {
-            for change in part.all("variant") {
-                let named = |v: &&mut Variant| v.name == name(change);
-                let Some(variant) = self.variants.iter_mut().find(named) else {
-                    continue;
-                };
-                let entry = variant.part_mut(&this.scope.part(name(part)));
-                if change.attr("populate") == Some("no") {
-                    entry.dnp = Some(true);
-                }
-                if let Some(value) = change.attr("value") {
-                    entry.fields.insert("Value".to_owned(), value.to_owned());
-                }
-            }
-        }
-    }
 }
 
 fn refusal(code: &str) -> Diagnostic {
@@ -216,12 +188,6 @@ fn refusal(code: &str) -> Diagnostic {
         _ => "The module instances make too many sheets. The sheets of the last ones are left out.",
     };
     Diagnostic::warning(code, message)
-}
-
-/// The name of the file without its folder and its extension.
-fn stem(file_name: &str) -> &str {
-    let file = file_name.rsplit(['/', '\\']).next().unwrap_or(file_name);
-    file.rsplit_once('.').map_or(file, |(stem, _)| stem)
 }
 
 /// Names a sheet of a module instance, which has no file of its own.

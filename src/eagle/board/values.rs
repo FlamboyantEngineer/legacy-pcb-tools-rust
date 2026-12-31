@@ -39,12 +39,6 @@ pub(super) fn length(node: &Node, name: &str) -> Option<Coord> {
     node.attr(name).and_then(length_of)
 }
 
-/// A finite number.
-pub(super) fn number(node: &Node, name: &str) -> Option<f64> {
-    let value: f64 = node.attr(name)?.trim().parse().ok()?;
-    value.is_finite().then_some(value)
-}
-
 /// The number of the layer of a drawing.
 pub(super) fn layer(node: &Node) -> u8 {
     let value = node.attr("layer").and_then(|l| l.trim().parse().ok());

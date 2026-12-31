@@ -42,18 +42,19 @@ impl Budget {
     }
 }
 
-/// Most zones along one side of a frame. More would be a damaged file.
-pub(super) const MOST_ZONES: i64 = 200;
+/// Use the same zone counts to measure a frame and to draw it.
+pub(super) fn frame_zones(node: &Node) -> [i64; 2] {
+    ["columns", "rows"].map(|side| node.number(side).unwrap_or(1.0).clamp(1.0, 200.0) as i64)
+}
 
 /// How many elements it takes to draw this one with all that is in it.
 pub(super) fn size(node: &Node) -> usize {
-    let zones = |side: &str| {
-        let count: Option<i64> = node.attr(side).and_then(|n| n.trim().parse().ok());
-        usize::try_from(count.unwrap_or(1).clamp(1, MOST_ZONES)).unwrap_or(1)
-    };
     let own = match node.name.as_str() {
         // Two borders, and a line and a name for each zone on both sides.
-        "frame" => 8 + 4 * (zones("columns") + zones("rows")),
+        "frame" => {
+            let [columns, rows] = frame_zones(node);
+            8 + 4 * (columns + rows) as usize
+        }
         // The lines, the arrows and the text.
         "dimension" => 8,
         _ => 1,
@@ -72,6 +73,7 @@ mod tests {
         let of = |xml: &str| size(&parse(xml.as_bytes()).unwrap());
         assert_eq!(of("<polygon><vertex/><vertex/><vertex/></polygon>"), 4);
         assert_eq!(of(r#"<frame columns="8" rows="5"/>"#), 60);
+        assert_eq!(of(r#"<frame columns="2e2" rows="100.0"/>"#), 1_208);
         assert_eq!(of(r#"<frame columns="9999999" rows="-1"/>"#), 812);
         assert_eq!(of(&format!("<text>{}</text>", "a".repeat(640))), 11);
     }

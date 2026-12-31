@@ -110,7 +110,8 @@ comparing schematics with the `<signal>` elements of their boards, and drawings 
 
 - **LG-ESCH-9.1** Module instances make 2,000 sheets at most, together with those of the schematic.
 - **LG-ESCH-9.2** Symbols and modules make 4,000,000 elements at most, counting them each time that they are used.
-  The corners of polygons, the zones of frames and the ports of modules count too.
+  The corners of polygons, the zones of frames and the ports of modules count too. Frame rows and columns count
+  as drawn, from 1 to 200 each, including values written with a decimal point or exponent.
 - **LG-ESCH-9.3** No input panics.
 
 ## Diagnostics

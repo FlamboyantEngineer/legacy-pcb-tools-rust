@@ -18,15 +18,13 @@ use ecad_model::board::Board;
 use ecad_model::geometry::{Coord, PathSegment, Point, Shape};
 use ecad_model::outline::{DEFAULT_TOLERANCE, Outlines, assemble};
 
-use super::Node;
+use super::{Node, only_vector_font, stem};
 use crate::notes::Notes;
 use builder::{Builder, Edge, Owner};
 use layers::{Layers, copper_of_signals};
 use rules::Rules;
 use texts::{Drawing, Part, attributes};
 use turn::Frame;
-
-pub(super) use parts::variants;
 
 /// The designator of the part of a footprint, which has none yet.
 const NO_DESIGNATOR: &str = "REF**";
@@ -57,17 +55,6 @@ pub(super) fn board(file_name: &str, drawing: &Node, board: &Node, notes: &mut N
     finish(builder)
 }
 
-/// The name of a file without folders and its extension.
-fn stem(file_name: &str) -> &str {
-    let name = file_name.rsplit(['/', '\\']).next().unwrap_or(file_name);
-    name.rsplit_once('.').map_or(name, |(name, _)| name)
-}
-
-fn only_vector_font(drawing: &Node) -> bool {
-    let mut settings = drawing.list("settings");
-    settings.any(|s| s.attr("alwaysvectorfont") == Some("yes"))
-}
-
 /// Lines on the layer Dimension that are at least this wide are the path of a mill and not the edge itself.
 const LEAST_SLOT: Coord = 400_000;
 
@@ -82,7 +69,7 @@ fn outline(builder: &mut Builder<'_>) {
         assemble(&shapes, DEFAULT_TOLERANCE)
     };
     let mut joined = join(&|_| false);
-    if joined.open_segments > 0 {
+    if joined.open_segments > 0 && edges.iter().any(is_wide) {
         // The edge itself can be a wide line. Where a slot meets the edge, though, the two cannot be told apart by what
         // closes.
         let corners = Corners::of(&joined);

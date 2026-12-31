@@ -8,7 +8,7 @@ use super::builder::{Builder, Owner};
 use super::layers::{Place, extent};
 use super::rules::Form;
 use super::turn::Turn;
-use super::values::{coordinate, length, number, point, yes};
+use super::values::{coordinate, length, point, yes};
 use crate::eagle::tree::Node;
 
 impl Builder<'_> {
@@ -112,7 +112,8 @@ impl Builder<'_> {
     /// The roundness of an SMD is in percent: with 100 its shorter sides are half circles.
     fn smd_shape(&self, node: &Node, size: Size) -> PadShape {
         let shorter = size.width.min(size.height);
-        let roundness = number(node, "roundness")
+        let roundness = node
+            .number("roundness")
             .unwrap_or_default()
             .clamp(0.0, 100.0);
         let own = coordinate(shorter as f64 * roundness / 200.0);
