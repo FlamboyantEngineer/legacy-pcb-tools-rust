@@ -9,8 +9,9 @@ use ecad_model::layer::Layer;
 use super::builder::{Builder, Owner};
 use super::layers::Place;
 use super::turn::Turn;
-use super::values::{coordinate, length, number, point};
+use super::values::{coordinate, length, point};
 use crate::eagle::tree::Node;
+use crate::eagle::{font, placeholder};
 
 /// The width of the lines of a text without the attribute `ratio`, in percent of its size.
 const USUAL_RATIO: f64 = 8.0;
@@ -78,13 +79,6 @@ impl Part<'_> {
     }
 }
 
-/// The name that a text consists of, if it is a placeholder such as `>NAME`.
-pub(super) fn placeholder(text: &str) -> Option<String> {
-    let name = text.trim().strip_prefix('>')?;
-    let is_name = !name.is_empty() && !name.contains(char::is_whitespace);
-    is_name.then(|| name.to_uppercase())
-}
-
 impl Builder<'_> {
     /// A text of the board or of a part. A placeholder shows what it stands for.
     pub fn text(&mut self, node: &Node, part: Option<&Part<'_>>, owner: &Owner) {
@@ -141,13 +135,8 @@ impl Builder<'_> {
 /// The angle and the look of a text. One that would be upside down is turned about its own middle.
 fn style(node: &Node, turn: Turn, only_vector_font: bool) -> (f64, TextStyle) {
     let size = length(node, "size").unwrap_or_default().max(0);
-    let ratio = number(node, "ratio").unwrap_or(USUAL_RATIO);
-    let font = match node.attr("font") {
-        _ if only_vector_font => None,
-        Some("vector") => None,
-        Some("fixed") => Some("Courier New"),
-        _ => Some("Arial"),
-    };
+    let ratio = node.number("ratio").unwrap_or(USUAL_RATIO);
+    let font = font(node, only_vector_font);
     let is_vector = font.is_none();
     let thickness = if is_vector {
         coordinate(size as f64 * ratio.clamp(0.0, 100.0) / 100.0)
@@ -156,14 +145,14 @@ fn style(node: &Node, turn: Turn, only_vector_font: bool) -> (f64, TextStyle) {
     };
     // The size of a text of lines is from the outside of the lowest line to that of the highest.
     let height = size - thickness;
-    let distance = number(node, "distance").unwrap_or(USUAL_DISTANCE);
+    let distance = node.number("distance").unwrap_or(USUAL_DISTANCE);
     let pitch = size as f64 * (100.0 + distance.clamp(0.0, 1000.0)) / 100.0;
     let (h_align, v_align) = alignment(node.attr("align"));
     let flipped = turn.is_upside_down();
     let style = TextStyle {
         height,
         thickness,
-        font: font.map(str::to_owned),
+        font,
         h_align: if flipped { h_align.flipped() } else { h_align },
         v_align: if flipped { v_align.flipped() } else { v_align },
         mirrored: turn.mirrored,

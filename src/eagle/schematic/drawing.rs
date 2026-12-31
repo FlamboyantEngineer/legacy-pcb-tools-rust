@@ -3,15 +3,15 @@
 use std::collections::BTreeSet;
 
 use ecad_model::geometry::{
-    Contour, Coord, Dash, Fill, HAlign, PathSegment, Polygon, Shape, Stroke, Text, TextStyle,
-    VAlign, mil,
+    Coord, Dash, Fill, HAlign, Polygon, Shape, Stroke, Text, TextStyle, VAlign, mil,
 };
 use ecad_model::schematic::SchGraphic;
 use ecad_model::{Diagnostic, Point};
 
-use super::values::{Place, Turn, alignment, is_yes, length, number, point};
-use crate::eagle::budget::MOST_ZONES;
+use super::values::{Place, Turn, alignment, length, point};
+use crate::eagle::budget::frame_zones;
 use crate::eagle::tree::Node;
+use crate::eagle::{curves, font, only_vector_font, placeholder};
 use crate::notes::Notes;
 
 /// Width of the strip with the zone names along the border of a frame.
@@ -37,9 +37,7 @@ impl Look {
         let hidden = drawing.list("layers").filter(off).filter_map(number);
         Self {
             hidden_layers: hidden.collect(),
-            vector_font: drawing
-                .list("settings")
-                .any(|s| is_yes(s, "alwaysvectorfont")),
+            vector_font: only_vector_font(drawing),
         }
     }
 
@@ -72,13 +70,6 @@ impl Lettering {
             ..self.text.clone()
         }
     }
-}
-
-/// The name behind `>` in capitals, when the whole text stands for a value.
-fn placeholder(words: &str) -> Option<String> {
-    let name = words.trim().strip_prefix('>')?;
-    let is_name = !name.is_empty() && !name.contains(char::is_whitespace);
-    is_name.then(|| name.to_uppercase())
 }
 
 /// What a symbol or a sheet has drawn on it.
@@ -184,8 +175,7 @@ impl Pen<'_> {
         {
             line(a, b);
         }
-        let zones = |name: &str| (number(node, name).unwrap_or(1.0) as i64).clamp(1, MOST_ZONES);
-        let (columns, rows) = (zones("columns"), zones("rows"));
+        let [columns, rows] = frame_zones(node);
         let mut names = Vec::new();
         let [bottom, right, top, left] = borders;
         for i in 0..columns {
@@ -236,14 +226,9 @@ fn sides(min: Point, max: Point) -> [(Point, Point); 4] {
 pub(super) fn placed_text(node: &Node, look: &Look, at: Point, turn: Turn) -> Text {
     let (h, v) = alignment(node);
     let (rotation, h_align, v_align) = turn.text(h, v);
-    let font = match node.attr("font") {
-        _ if look.vector_font => None,
-        Some("vector") => None,
-        Some("fixed") => Some("Courier New".to_owned()),
-        _ => Some("Arial".to_owned()),
-    };
+    let font = font(node, look.vector_font);
     // The line of vector text is this part of its height, in percent.
-    let ratio = number(node, "ratio").unwrap_or(8.0).clamp(0.0, 31.0);
+    let ratio = node.number("ratio").unwrap_or(8.0).clamp(0.0, 31.0);
     let height = length(node, "size").max(0);
     let vector = font.is_none();
     Text {
@@ -295,38 +280,23 @@ pub(super) fn stroke(node: &Node) -> Stroke {
     }
 }
 
+fn curve(node: &Node) -> f64 {
+    node.number("curve")
+        .filter(|v| v.abs() <= 359.99)
+        .unwrap_or_default()
+}
+
 /// A line, or an arc when the wire has a curve.
 fn line(node: &Node) -> SchGraphic {
-    let (start, end) = (point(node, "x1", "y1"), point(node, "x2", "y2"));
-    let shape = match arc(start, end, number(node, "curve")) {
-        Some((center, sweep)) => Shape::Arc {
-            center,
-            radius: center.distance(start).round() as Coord,
-            start_angle: start.angle_from(center),
-            sweep,
-        },
-        None => Shape::Line { start, end },
-    };
+    let shape = curves::wire(
+        point(node, "x1", "y1"),
+        point(node, "x2", "y2"),
+        curve(node),
+    );
     SchGraphic {
         stroke: stroke(node),
         ..outline(shape, 0)
     }
-}
-
-/// The centre and the sweep of a curved wire. `curve` is the angle of its arc, positive counter-clockwise.
-fn arc(start: Point, end: Point, curve: Option<f64>) -> Option<(Point, f64)> {
-    let sweep = curve?;
-    if start == end || sweep.abs() < 0.01 || sweep.abs() > 359.99 {
-        return None;
-    }
-    // From the middle of the chord the centre is this far to the left, in half chords.
-    let aside = 1.0 / (sweep.to_radians() / 2.0).tan();
-    let (dx, dy) = ((end.x - start.x) as f64, (end.y - start.y) as f64);
-    let center = Point::from_f64(
-        f64::midpoint(start.x as f64, end.x as f64) - dy * aside / 2.0,
-        f64::midpoint(start.y as f64, end.y as f64) + dx * aside / 2.0,
-    );
-    Some((center, sweep))
 }
 
 fn circle(node: &Node) -> SchGraphic {
@@ -358,21 +328,8 @@ fn rectangle(node: &Node) -> SchGraphic {
 }
 
 fn polygon(node: &Node) -> SchGraphic {
-    let vertices: Vec<(Point, Option<f64>)> = node
-        .all("vertex")
-        .map(|v| (point(v, "x", "y"), number(v, "curve")))
-        .collect();
-    let start = vertices.first().map(|v| v.0).unwrap_or_default();
-    let nexts = vertices.iter().skip(1).map(|v| v.0).chain([start]);
-    let segments = vertices.iter().zip(nexts).map(|(&(from, curve), to)| {
-        arc(from, to, curve).map_or(PathSegment::Line { to }, |(center, sweep)| {
-            PathSegment::Arc { center, to, sweep }
-        })
-    });
-    let shape = Shape::Polygon(Polygon::simple(Contour {
-        start,
-        segments: segments.collect(),
-    }));
+    let vertices = node.all("vertex").map(|v| (point(v, "x", "y"), curve(v)));
+    let shape = Shape::Polygon(Polygon::simple(curves::polygon(vertices)));
     let width = length(node, "width").max(0);
     match node.attr("pour") {
         None | Some("solid") => filled(shape, width),
@@ -403,21 +360,7 @@ impl Display {
 
 #[cfg(test)]
 mod tests {
-    use super::{Coord, Point, arc, placeholder};
-
-    #[test]
-    fn a_curve_bends_to_the_right_of_a_left_turn() {
-        // LG-ESCH-6.1
-        let r: Coord = 1_000_000;
-        // A quarter counter-clockwise about the origin.
-        let (center, sweep) = arc(Point::new(r, 0), Point::new(0, r), Some(90.0)).unwrap();
-        assert_eq!((center, sweep), (Point::ZERO, 90.0));
-        // The same points the long way round, clockwise.
-        let (center, _) = arc(Point::new(r, 0), Point::new(0, r), Some(-270.0)).unwrap();
-        assert_eq!(center, Point::ZERO);
-        assert_eq!(arc(Point::ZERO, Point::ZERO, Some(90.0)), None);
-        assert_eq!(arc(Point::ZERO, Point::new(r, 0), Some(0.0)), None);
-    }
+    use super::placeholder;
 
     #[test]
     fn a_placeholder_is_a_whole_text() {

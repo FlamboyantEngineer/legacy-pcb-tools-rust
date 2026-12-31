@@ -3,7 +3,7 @@
 pub mod support;
 
 use ecad_model::board::{Board, Islands, PadJoin, PadKind, PadShape, TextRole, ViaMask};
-use ecad_model::geometry::{HAlign, Point, Shape, VAlign};
+use ecad_model::geometry::{HAlign, PathSegment, Point, Shape, VAlign};
 use ecad_model::layer::{Layer, LayerSpan, Side, StackMaterial};
 use ecad_model::{Design, Severity};
 use legacy_pcb_tools::{Error, FileKind, identify, read_any};
@@ -415,6 +415,39 @@ fn signals_join_pads_tracks_and_vias() {
 }
 
 #[test]
+fn shallow_tracks_and_closing_polygon_arcs_reach_their_endpoints() {
+    // LG-EPCB-5.2, LG-EPCB-5.3
+    let board = Sample {
+        signals: r#"<signal name="N">
+            <wire x1="0" y1="4" x2="20" y2="4" curve="0.05" width="0.2" layer="1"/>
+            <polygon layer="1" width="0.2"><vertex x="0" y="4"/>
+            <vertex x="20" y="4" curve="-0.05"/></polygon></signal>"#,
+        ..Sample::default()
+    }
+    .board();
+    let track = &board.tracks[0].shape;
+    let [start, middle, end] = track.start_mid_end().unwrap();
+    assert_eq!((start, end), (mm(0.0, 4.0), mm(20.0, 4.0)));
+    assert!(middle.y < start.y);
+    let Shape::Arc { center, sweep, .. } = *track else {
+        panic!("expected an arc");
+    };
+    let outline = &board.zones[0].outline;
+    assert_eq!(outline.start, start);
+    assert_eq!(
+        outline.segments,
+        [
+            PathSegment::Line { to: end },
+            PathSegment::Arc {
+                center,
+                to: start,
+                sweep: -sweep
+            },
+        ]
+    );
+}
+
+#[test]
 fn vias_can_be_the_only_evidence_of_inner_layers() {
     // LG-EPCB-2.1, LG-EPCB-4.6
     let board = Sample {
@@ -569,7 +602,7 @@ fn a_dimension_is_drawn_with_its_length() {
 fn variants_leave_parts_out() {
     // LG-EPCB-3.5
     let design = Sample {
-        before_elements: r#"<variantdefs><variantdef name="lite"/></variantdefs>"#,
+        before_elements: r#"<variantdefs><variantdef name="lite"/><variantdef name="lite"/></variantdefs>"#,
         elements: r#"<element name="U1" library="parts" package="DUO" value="1" x="5" y="5">
             <variant name="lite" populate="no"/></element>
             <element name="U2" library="parts" package="DUO" value="1" x="9" y="5" populate="no">
@@ -578,6 +611,8 @@ fn variants_leave_parts_out() {
     }
     .read();
     let lite = design.variant("lite").unwrap();
+    assert_eq!(design.variants.len(), 2);
+    assert_eq!(design.variants[1].parts.len(), 0);
     assert_eq!(lite.not_fitted().collect::<Vec<_>>(), ["U1"]);
     assert_eq!(lite.part("U2").unwrap().fields["Value"], "2");
     assert!(design.board.unwrap().components[1].do_not_populate);

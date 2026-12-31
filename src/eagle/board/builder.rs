@@ -13,13 +13,12 @@ use ecad_model::layer::Layer;
 use super::layers::{Layers, Place};
 use super::rules::Rules;
 use super::turn::{Frame, Turn};
-use super::values::{coordinate, layer, length, number, point, yes};
+use super::values::{coordinate, layer, length, point, yes};
 use crate::eagle::budget::Budget;
+use crate::eagle::curves;
 use crate::eagle::tree::Node;
 use crate::notes::Notes;
 
-/// A curve with less than this many degrees is a straight line. Its radius would be thousands of times its length.
-const LEAST_CURVE: f64 = 0.01;
 /// A stroke that is not drawn, for areas without a line around them.
 const NO_STROKE: Coord = -1;
 /// The rank of an area that is filled last.
@@ -212,7 +211,7 @@ impl<'a> Builder<'a> {
             return;
         };
         if let Place::Restrict(layer, keepout) = place {
-            self.keep_out(layer, keepout, &owner.frame.contour(&outline(shape)), owner);
+            self.keep_out(layer, keepout, owner.frame.contour(&outline(shape)), owner);
             return;
         }
         let stroke = Stroke {
@@ -223,11 +222,11 @@ impl<'a> Builder<'a> {
         self.graphic(place, shape, stroke, true, owner);
     }
 
-    fn keep_out(&mut self, layer: Layer, keepout: KeepOut, outline: &Contour, owner: &Owner) {
+    fn keep_out(&mut self, layer: Layer, keepout: KeepOut, outline: Contour, owner: &Owner) {
         self.board.zones.push(Zone {
             keepout: Some(keepout),
             component: owner.component,
-            ..zone(layer, outline.clone())
+            ..zone(layer, outline)
         });
     }
 
@@ -254,7 +253,7 @@ impl<'a> Builder<'a> {
                 pours: true,
                 footprints: false,
             };
-            self.keep_out(layer, no_pours, &owner.frame.contour(&outline), owner);
+            self.keep_out(layer, no_pours, owner.frame.contour(&outline), owner);
             return;
         }
         if pour == Some("hatch") {
@@ -288,7 +287,7 @@ impl<'a> Builder<'a> {
             spoke: width,
         };
         // The areas of rank 1 are filled first.
-        let rank = number(node, "rank").unwrap_or(1.0).clamp(1.0, 7.0) as i32;
+        let rank = node.number("rank").unwrap_or(1.0).clamp(1.0, 7.0) as i32;
         self.board.zones.push(Zone {
             net: owner.net,
             component: owner.component,
@@ -371,34 +370,17 @@ fn outline(shape: &Shape) -> Contour {
     }
 }
 
-/// The centre of the arc from one point to another that turns by this many degrees. None when it is a straight line.
-fn centre(start: Point, end: Point, curve: f64) -> Option<Point> {
-    let curve = curve % 360.0;
-    if curve.abs() < LEAST_CURVE || start == end {
-        return None;
-    }
-    let (dx, dy) = ((end.x - start.x) as f64, (end.y - start.y) as f64);
-    // How far the centre is to the left of the middle of the chord, as a part of its length.
-    let left = 0.5 / (curve.to_radians() / 2.0).tan();
-    Some(Point::new(
-        coordinate((dx / 2.0).mul_add(1.0, start.x as f64) - dy * left),
-        coordinate((dy / 2.0).mul_add(1.0, start.y as f64) + dx * left),
-    ))
+fn curve(node: &Node) -> f64 {
+    node.number("curve").unwrap_or_default() % 360.0
 }
 
 /// The line or the arc of a wire.
 fn wire(node: &Node) -> Shape {
-    let (start, end) = (point(node, "x1", "y1"), point(node, "x2", "y2"));
-    let curve = number(node, "curve").unwrap_or_default() % 360.0;
-    match centre(start, end, curve) {
-        Some(center) => Shape::Arc {
-            center,
-            radius: coordinate(start.distance(center)),
-            start_angle: start.angle_from(center),
-            sweep: curve,
-        },
-        None => Shape::Line { start, end },
-    }
+    curves::wire(
+        point(node, "x1", "y1"),
+        point(node, "x2", "y2"),
+        curve(node),
+    )
 }
 
 /// A rectangle, which turns about its centre.
@@ -418,36 +400,14 @@ fn rectangle(node: &Node) -> Shape {
     Shape::Polygon(Polygon::simple(Contour::from_points(&corners)))
 }
 
-/// The outline of a polygon. A corner says how the side to the next one is bent.
+/// Two vertices suffice when at least one side is curved.
 fn corners(node: &Node) -> Option<Contour> {
-    let corners: Vec<_> = node
-        .all("vertex")
-        .map(|v| {
-            let curve = number(v, "curve").unwrap_or_default() % 360.0;
-            (point(v, "x", "y"), curve)
-        })
-        .collect();
-    let bent = corners.iter().any(|(_, curve)| curve.abs() >= LEAST_CURVE);
-    if corners.len() < 2 || (corners.len() < 3 && !bent) {
-        return None;
-    }
-    let ends = corners.iter().cycle().skip(1);
-    let segments =
-        corners
-            .iter()
-            .zip(ends)
-            .map(|(&(from, curve), &(to, _))| match centre(from, to, curve) {
-                Some(center) => PathSegment::Arc {
-                    center,
-                    to,
-                    sweep: curve,
-                },
-                None => PathSegment::Line { to },
-            });
-    Some(Contour {
-        start: corners.first()?.0,
-        segments: segments.collect(),
-    })
+    let vertices = node.all("vertex").map(|v| (point(v, "x", "y"), curve(v)));
+    let outline = curves::polygon(vertices);
+    let sides = &outline.segments;
+    let area = sides.len() >= 3
+        || sides.len() == 2 && sides.iter().any(|s| matches!(s, PathSegment::Arc { .. }));
+    area.then_some(outline)
 }
 
 #[cfg(test)]

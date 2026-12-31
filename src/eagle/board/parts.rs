@@ -2,15 +2,15 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use ecad_model::Variant;
 use ecad_model::board::{Component, TextRole};
 use ecad_model::layer::Side;
 
 use super::builder::{Builder, Owner};
-use super::texts::{Part, attributes, placeholder};
+use super::texts::{Part, attributes};
 use super::turn::{Frame, Turn};
 use super::values::{point, yes};
 use crate::eagle::budget::size;
+use crate::eagle::placeholder;
 use crate::eagle::tree::Node;
 
 /// The pads of the parts, by the names of the part and of the pad. A package can have several pads with one name.
@@ -223,27 +223,4 @@ fn without_tags(html: &str) -> String {
     }
     let words: Vec<_> = text.split_whitespace().collect();
     words.join(" ")
-}
-
-/// The assembly variants of a board or a schematic, whose parts are in the list `parts`.
-pub(in crate::eagle) fn variants(document: &Node, parts: &str) -> Vec<Variant> {
-    let names = document.list("variantdefs").filter_map(|v| v.attr("name"));
-    let mut variants: Vec<_> = names.map(Variant::new).collect();
-    for part in document.list(parts) {
-        let name = part.attr("name").unwrap_or_default();
-        for change in part.all("variant") {
-            let wanted = change.attr("name").unwrap_or_default();
-            let Some(variant) = variants.iter_mut().find(|v| v.name == wanted) else {
-                continue;
-            };
-            let changed = variant.part_mut(name);
-            if !yes(change, "populate", true) {
-                changed.dnp = Some(true);
-            }
-            if let Some(value) = change.attr("value") {
-                changed.fields.insert("Value".to_owned(), value.to_owned());
-            }
-        }
-    }
-    variants
 }

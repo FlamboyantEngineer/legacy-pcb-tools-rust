@@ -4,7 +4,7 @@ use ecad_model::board::TextRole;
 use ecad_model::geometry::{Coord, Point, Shape, normalize_degrees, to_mil, to_mm};
 
 use super::builder::{Builder, Owner};
-use super::values::{coordinate, length, number, point, yes};
+use super::values::{coordinate, length, point, yes};
 use crate::eagle::tree::Node;
 
 /// The width of the lines when the file does not say it.
@@ -128,7 +128,7 @@ fn measured(node: &Node, nanometres: f64) -> String {
         "inch" => to_mil(length) / 1000.0,
         _ => to_mm(length),
     };
-    let digits = number(node, "precision").unwrap_or(2.0).clamp(0.0, 9.0) as usize;
+    let digits = node.number("precision").unwrap_or(2.0).clamp(0.0, 9.0) as usize;
     let shown = if yes(node, "visible", false) {
         unit
     } else {

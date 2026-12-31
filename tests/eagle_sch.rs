@@ -519,11 +519,11 @@ fn variants_change_parts() {
     // LG-ESCH-8.1
     let parts = r#"<part name="R1" library="own" deviceset="R-" device="0603" value="1k"><variant name="Lite" populate="no"/></part>
 <part name="R2" library="own" deviceset="R-" device="0603" value="1k"><variant name="Lite" value="2k"/></part>"#;
-    let mut design = read("clock.sch", &file("", parts, "<sheet/>"));
-    let lite = &mut design.variants[0];
+    let design = read("clock.sch", &file("", parts, "<sheet/>"));
+    let lite = &design.variants[0];
     assert_eq!(lite.name, "Lite");
-    assert_eq!(lite.part_mut("R1").dnp, Some(true));
-    assert_eq!(lite.part_mut("R2").fields["Value"], "2k");
+    assert_eq!(lite.part("R1").unwrap().dnp, Some(true));
+    assert_eq!(lite.part("R2").unwrap().fields["Value"], "2k");
 }
 
 #[test]

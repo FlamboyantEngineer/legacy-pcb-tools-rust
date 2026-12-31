@@ -8,15 +8,9 @@ use crate::eagle::tree::Node;
 /// Farther out than any drawing, in millimetres. Damaged coordinates stop here, so that sums of them fit.
 const FARTHEST: f64 = 1.0e6;
 
-/// A number, when the attribute is there and holds one.
-pub(super) fn number(node: &Node, name: &str) -> Option<f64> {
-    let value: f64 = node.attr(name)?.trim().parse().ok()?;
-    value.is_finite().then_some(value)
-}
-
 /// A length, which every EAGLE file gives in millimetres. Zero when it is missing or no number.
 pub(super) fn length(node: &Node, name: &str) -> Coord {
-    let value = number(node, name).unwrap_or_default();
+    let value = node.number(name).unwrap_or_default();
     mm(value.clamp(-FARTHEST, FARTHEST))
 }
 
@@ -93,17 +87,9 @@ impl Turn {
         } else {
             run > 90.001 && run < 270.001
         };
-        let h = match h {
-            HAlign::Left if back => HAlign::Right,
-            HAlign::Right if back => HAlign::Left,
-            same => same,
-        };
-        // In a mirror image the top is on the other side of the direction that the text runs in.
-        let v = match v {
-            VAlign::Top if back != self.mirror => VAlign::Bottom,
-            VAlign::Bottom if back != self.mirror => VAlign::Top,
-            same => same,
-        };
+        let h = if back { h.flipped() } else { h };
+        // Mirroring exchanges the top and bottom relative to the direction the text runs.
+        let v = if back == self.mirror { v } else { v.flipped() };
         let degrees = if back { run - 180.0 } else { run };
         (degrees, h, v)
     }

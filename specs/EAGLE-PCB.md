@@ -4,7 +4,7 @@ What the elements of a `.brd` file and the packages of a `.lbr` file become in t
 
 ## LG-EPCB-1 Units and frames
 
-- **1.1** Coordinates are in millimetres, Y up. Rules name a unit: `mil`, `mic`, `inch` or `mm`. Values are kept inside 10 m, and a value that is no number counts as missing.
+- **1.1** Coordinates are in millimetres, Y up. Rules name a unit: `mil`, `mic`, `inch` or `mm`. Lengths read from the file are kept inside 10 m, and a value that is no number counts as missing.
 
 ## LG-EPCB-2 Layers
 
@@ -57,7 +57,10 @@ What the elements of a `.brd` file and the packages of a `.lbr` file become in t
 
 - **5.1** Wires on copper are tracks. On other layers they are lines with their dashes.
 - **5.2** `curve` is the angle of an arc, positive for counter-clockwise. Below 0.01° it is a line.
+  The computed centre and radius of a shallow arc may exceed 10 m so that wires and polygon sides reach their endpoints.
+  An angle so close to a full turn that the circle cannot fit in the model gives a straight line.
 - **5.3** A circle without a width is a disc. A rectangle turns about its middle. A polygon is filled, with a line of its width around it.
+  Two vertices suffice only when at least one side is an arc.
 - **5.4** An area on a restrict layer is a keep-out zone.
 - **5.5** A dimension is drawn: lines, arrows and the measured length in its unit. A package can have dimensions too.
 
