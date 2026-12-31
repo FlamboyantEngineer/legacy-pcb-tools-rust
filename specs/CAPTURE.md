@@ -50,6 +50,9 @@ PDF files of their projects.
 - A font height in units is also the distance of the lines. Letters are 0.96 of it. A return alone, without a line
   feed, is where the program broke a line to fit the box.
 - A backslash behind each letter bars it. A name that starts with one backslash has it before each letter.
+- In OpenCellular SYNC, a bitmap (47) holds a small preview followed by `~~CI_IMAGE~~`, a zero, a one-byte digit
+  count, the file length in that many decimal digits and the file itself. The power tree has a PNG and the other
+  picture a JPEG.
 
 ### Nets
 
@@ -90,7 +93,8 @@ PDF files of their projects.
 - **LG-CAPTURE-3.2** They have its line style, line width and solid fill.
 - **LG-CAPTURE-3.3** A text has the font, the size and the line breaks of the file.
 - **LG-CAPTURE-3.4** A bitmap becomes a BMP file. A picture of another program is shown if a PNG, JPEG, GIF or BMP file
-  is inside.
+  is inside. In a bitmap or embedded object with a `~~CI_IMAGE~~` preview, use only the declared bytes of the
+  picture after the preview. A damaged length or an unknown picture format gives `orcad.sch.picture`.
 - **LG-CAPTURE-3.5** Barred letters of pin names become the bars of the model.
 
 ### 4 Pages and nets
@@ -122,7 +126,9 @@ PDF files of their projects.
 
 ### 6 Damaged files
 
-- **LG-CAPTURE-6.1** No bytes make the reader panic or run without end.
+- **LG-CAPTURE-6.1** No bytes make the reader panic or run without end. A symbol has at most 100,000 drawing
+  primitives, counting the contents of nested vectors. Picture lengths must fit in the enclosing record even
+  on a 32-bit target.
 - **LG-CAPTURE-6.2** An item that cannot be read is told, and the rest of the page stays. The same goes for the
   records of a package or symbol.
 - **LG-CAPTURE-6.3** Every placed item has a copy of its symbol. All copies together take at most 256 MiB, and what is

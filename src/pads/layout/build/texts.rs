@@ -3,7 +3,6 @@
 use ecad_model::Layer;
 use ecad_model::board::{BoardText, ComponentId, TextRole};
 use ecad_model::geometry::normalize_degrees;
-use ecad_model::geometry::{HAlign, VAlign};
 
 use super::Builder;
 use super::pads::Frame;
@@ -140,15 +139,7 @@ fn turn_upright(text: &mut ecad_model::geometry::Text) {
     let seen = normalize_degrees(seen);
     if seen > 90.01 && seen < 270.01 {
         text.rotation = normalize_degrees(text.rotation + 180.0);
-        text.style.h_align = match text.style.h_align {
-            HAlign::Left => HAlign::Right,
-            HAlign::Center => HAlign::Center,
-            HAlign::Right => HAlign::Left,
-        };
-        text.style.v_align = match text.style.v_align {
-            VAlign::Top => VAlign::Bottom,
-            VAlign::Middle => VAlign::Middle,
-            VAlign::Bottom => VAlign::Top,
-        };
+        text.style.h_align = text.style.h_align.flipped();
+        text.style.v_align = text.style.v_align.flipped();
     }
 }

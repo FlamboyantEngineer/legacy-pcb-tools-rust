@@ -7,7 +7,7 @@ use ecad_model::geometry::{Dash, HAlign, Point, Shape, VAlign};
 use ecad_model::layer::{Layer, LayerSpan, Side, StackMaterial};
 use ecad_model::{Design, Severity};
 use legacy_pcb_tools::{Error, FileKind, identify, read_any};
-use support::{has_code, mm, named_layer};
+use support::{board_texts, has_code, mm, named_layer};
 
 const MM: i64 = 1_000_000;
 
@@ -563,6 +563,8 @@ fn labels_show_attributes() {
         ]
     );
     assert_eq!(board.texts[0].text.position, mm(4.0, 5.0));
+    let style = &board.texts[0].text.style;
+    assert_eq!((style.h_align, style.v_align), (HAlign::Right, VAlign::Top));
 }
 
 // LG-PPCB-4.10
@@ -865,8 +867,22 @@ fn a_text_can_look_like_a_section() {
                  Regular <Romansim Stroke Font>\nDefault\n";
     let design = design(2, &format!("{texts}{EDGE}"));
     let board = design.board.as_ref().expect("a board");
-    let shown: Vec<&str> = board.texts.iter().map(|t| t.text.text.as_str()).collect();
-    assert_eq!(shown, ["*CONNECT SHIELD TO GND*", "*NET*", "Default"]);
+    assert_eq!(
+        board_texts(board),
+        ["*CONNECT SHIELD TO GND*", "*NET*", "Default"]
+    );
+    assert_eq!(board.outlines.len(), 1);
+}
+
+#[test]
+fn empty_and_comment_like_texts_preserve_the_next_record() {
+    // LG-PPCB-1.6
+    let texts = "*TEXT* FREE TEXT\n*REMARK* Columns\n1 1 0 26 1 0.1 N\n\n\
+                 2 1 0 26 1 0.1 N\nRegular Arial\n*REMARK* REV A\n\
+                 *REMARK* More columns\n3 1 0 26 1 0.1 N\nLast\n";
+    let board = board(2, &format!("{texts}{EDGE}"));
+    assert_eq!(board_texts(&board), ["", "*REMARK* REV A", "Last"]);
+    assert_eq!(board.texts[2].text.position, mm(3.0, 1.0));
     assert_eq!(board.outlines.len(), 1);
 }
 
@@ -876,9 +892,8 @@ fn a_version_that_is_a_year_has_no_fonts() {
     let file = "!PADS-POWERPCB-V2005.0-METRIC! D\n*PCB* GENERAL\nMAXIMUMLAYER 2\n*TEXT* FREE TEXT\n\
                 1 1 0 26 1 0.1 N\nDefault settings\n2 1 0 26 1 0.1 N\nSecond\n*END*\n";
     let design = read_any("a.asc", file.as_bytes()).expect("a board");
-    let texts = design.board.expect("a board").texts;
-    let shown: Vec<&str> = texts.iter().map(|t| t.text.text.as_str()).collect();
-    assert_eq!(shown, ["Default settings", "Second"]);
+    let board = design.board.expect("a board");
+    assert_eq!(board_texts(&board), ["Default settings", "Second"]);
 }
 
 // LG-PPCB-3.2

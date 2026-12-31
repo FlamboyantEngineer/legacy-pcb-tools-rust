@@ -11,7 +11,7 @@ use ecad_model::geometry::HAlign;
 use ecad_model::layer::Side;
 use ecad_model::{Board, Design, Layer, Point};
 use legacy_pcb_tools::{Error, read_any};
-use support::{codes, read_with_byte};
+use support::{board_texts, codes, read_with_byte};
 
 const RELEASES: [u16; 6] = [162, 166, 172, 174, 181, 190];
 
@@ -658,12 +658,7 @@ fn a_package_symbol_is_a_footprint() {
             "{release}"
         );
         assert_eq!((pad.position, pad.rotation), (mil(100, -20), 90.0));
-        let texts: Vec<_> = footprint
-            .texts
-            .iter()
-            .map(|t| t.text.text.as_str())
-            .collect();
-        assert_eq!(texts, ["REF"], "{release}");
+        assert_eq!(board_texts(footprint), ["REF"], "{release}");
         assert_eq!(footprint.graphics.len(), 1);
         assert_eq!(footprint.graphics[0].component, Some(0));
     }

@@ -164,6 +164,10 @@ fn primitive(r: &mut Reader<'_>, by: Spot, depth: usize, all: &mut Vec<Primitive
         return None;
     }
     let kind = r.u8()?;
+    // Inside a vector the kind occupies two bytes, including for a nested vector.
+    if depth > 0 && r.u8()? != 0 {
+        return None;
+    }
     if kind == VECTOR {
         return vector(r, by, depth + 1, all);
     }
@@ -191,24 +195,7 @@ fn vector(r: &mut Reader<'_>, by: Spot, depth: usize, all: &mut Vec<Primitive>) 
     r.inside(&frame, |r, _| {
         let origin = Spot::new(r.i16()?, r.i16()?).plus(by);
         for _ in 0..r.count()? {
-            let kind = *r.peek(1)?.first()?;
-            r.skip(1)?;
-            if r.u8()? != 0 {
-                return None;
-            }
-            if kind == VECTOR {
-                vector(r, origin, depth + 1, all)?;
-                continue;
-            }
-            let figure = if r.dialect.is_framed() {
-                if r.u8()? != kind {
-                    return None;
-                }
-                with_length(r, kind)?
-            } else {
-                fields(r, kind)?
-            };
-            all.push(figure.moved(origin));
+            primitive(r, origin, depth, all)?;
         }
         // Its name.
         r.text()?;
@@ -228,7 +215,7 @@ fn with_length(r: &mut Reader<'_>, kind: u8) -> Option<Primitive> {
     let read = if kind == OLE_OBJECT {
         let corners = [Spot::read(r)?, Spot::read(r)?];
         r.skip(16)?;
-        let data = r.bytes((start + len).checked_sub(r.position())?)?;
+        let data = r.bytes(len.checked_sub(r.position() - start)?)?;
         Primitive::plain(Figure::Picture {
             corners,
             data: data.to_vec(),
@@ -242,7 +229,7 @@ fn with_length(r: &mut Reader<'_>, kind: u8) -> Option<Primitive> {
         let full = start.checked_add(len)?.checked_add(8)?;
         let end = full.min(r.position() + r.remaining());
         r.seek(end)?;
-    } else if used != len && used != len + 8 {
+    } else if used != len && used != len.checked_add(8)? {
         return None;
     }
     r.skip_mark()?;
@@ -321,4 +308,59 @@ fn inside(r: &mut Reader<'_>) -> Option<Inside> {
         2 => Inside::Hatched,
         _ => Inside::Empty,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::stream::{Dialect, Strings};
+    use super::*;
+
+    #[test]
+    fn nested_vectors_share_the_symbol_limit_and_add_their_origins() {
+        // LG-CAPTURE-3.1, LG-CAPTURE-6.1
+        let mut data = vec![VECTOR, VECTOR, 0, 0, 3, 0, 4, 0, 1, 0];
+        data.extend([VECTOR, 0, VECTOR, 0, 0, 5, 0, 6, 0, 2, 0]);
+        for _ in 0..2 {
+            data.extend([LINE, 0]);
+            data.extend([0; 24]);
+        }
+        data.extend([0; 6]); // Both vector names are empty.
+        let strings = Strings::default();
+        let mut reader = Reader::new(&data, &strings, Dialect::Old);
+        let zero = Spot::default();
+        let mut all = Vec::with_capacity(MAX_PRIMITIVES);
+        all.resize(
+            MAX_PRIMITIVES - 1,
+            Primitive::plain(Figure::Line(zero, zero)),
+        );
+        assert!(primitive(&mut reader, zero, 0, &mut all).is_none());
+        assert_eq!(all.len(), MAX_PRIMITIVES);
+        let end = Spot::new(8, 10);
+        assert!(
+            matches!(all.last().map(|p| &p.figure), Some(Figure::Line(a, b)) if *a == end && *b == end)
+        );
+    }
+
+    #[test]
+    fn a_framed_picture_stays_within_its_record() {
+        // LG-CAPTURE-1.3, LG-CAPTURE-6.1
+        let picture = |length: u32| {
+            let mut data = vec![1, 0, OLE_OBJECT, OLE_OBJECT];
+            data.extend(length.to_le_bytes());
+            data.extend([0; 36]);
+            data.extend([7, 8, 9]);
+            primitives(&mut Reader::new(
+                &data,
+                &Strings::default(),
+                Dialect::Framed,
+            ))
+        };
+        let read = picture(42).unwrap();
+        assert!(
+            matches!(&read[0].figure, Figure::Picture { data, .. } if data.as_slice() == [7, 8])
+        );
+        for length in [39, 44, u32::MAX] {
+            assert!(picture(length).is_none());
+        }
+    }
 }

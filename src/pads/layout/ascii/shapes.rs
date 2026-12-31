@@ -252,14 +252,13 @@ fn place(row: &[&str], unit: Unit) -> Option<Text> {
 
 fn finish_text(lines: &mut Lines<'_>, text: &mut Text, style: Style) {
     let mut breaks = false;
-    if style.fonts
-        && let Some(line) = lines.take_if(is_font)
-    {
-        text.font = font(line);
-        breaks = line.contains(",H=");
+    let mut content = lines.content().unwrap_or_default();
+    if style.fonts && is_font(content) {
+        text.font = font(content);
+        breaks = content.contains(",H=");
+        content = lines.content().unwrap_or_default();
     }
-    let content = lines.content().unwrap_or_default().trim_end();
-    text.content = content.trim_start().replace("\\n", "\n");
+    text.content = content.trim().replace("\\n", "\n");
     if breaks {
         // The web program that writes its fonts this way writes a line break as a low line.
         text.content = text.content.replace('_', "\n");
@@ -268,8 +267,8 @@ fn finish_text(lines: &mut Lines<'_>, text: &mut Text, style: Style) {
 
 /// Whether a line is the place of a text. A corner with an arc has more numbers.
 pub(super) fn is_place(line: &str) -> bool {
-    let row = words(line);
-    (0..6).all(|i| number(row.get(i)).is_some()) && number(row.get(6)).is_none()
+    let mut row = line.split_whitespace();
+    (0..6).all(|_| number(row.next().as_ref()).is_some()) && number(row.next().as_ref()).is_none()
 }
 
 pub(super) fn is_font(line: &str) -> bool {

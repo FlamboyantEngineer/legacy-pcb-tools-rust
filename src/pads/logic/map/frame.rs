@@ -92,22 +92,19 @@ impl Frame {
             let center = a.lerp(b, 0.5);
             return vec![graphic(Shape::Circle { center, radius })];
         }
-        let Some((&start, _)) = points.split_first() else {
+        let &[start, _, ..] = points.as_slice() else {
             return Vec::new();
         };
-        let segments = self.segments(piece, &points);
-        if segments.is_empty() {
-            return Vec::new();
+        if piece.kind == PieceKind::Open && piece.corners.iter().all(|c| c.arc.is_none()) {
+            return vec![graphic(Shape::Polyline { points })];
         }
+        let segments = self.segments(piece, &points);
         if piece.kind != PieceKind::Open {
             let mut outline = Contour { start, segments };
             if points.last() != Some(&start) {
                 outline.segments.push(PathSegment::Line { to: start });
             }
             return vec![graphic(Shape::Polygon(Polygon::simple(outline)))];
-        }
-        if piece.corners.iter().all(|c| c.arc.is_none()) {
-            return vec![graphic(Shape::Polyline { points })];
         }
         let mut from = start;
         let shape = |segment: PathSegment| {
@@ -200,8 +197,8 @@ impl Lettering {
             position: frame.point(place.at),
             rotation,
             style: TextStyle {
-                h_align: if turned { flip_h(h) } else { h },
-                v_align: if upside_down { flip_v(v) } else { v },
+                h_align: if turned { h.flipped() } else { h },
+                v_align: if upside_down { v.flipped() } else { v },
                 ..self.style(place)
             },
             visible: true,
@@ -251,22 +248,6 @@ fn alignment(bits: u8, upright: bool) -> (HAlign, VAlign) {
         (false, false) => VAlign::Bottom,
     };
     (h, v)
-}
-
-fn flip_h(align: HAlign) -> HAlign {
-    match align {
-        HAlign::Left => HAlign::Right,
-        HAlign::Center => HAlign::Center,
-        HAlign::Right => HAlign::Left,
-    }
-}
-
-fn flip_v(align: VAlign) -> VAlign {
-    match align {
-        VAlign::Top => VAlign::Bottom,
-        VAlign::Middle => VAlign::Middle,
-        VAlign::Bottom => VAlign::Top,
-    }
 }
 
 /// About where the middle of a text is.

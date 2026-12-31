@@ -31,7 +31,8 @@ pub(super) fn text_place(line: &str) -> (TextPlace, i64) {
 
 /// The place of a text and its content, on two lines.
 fn text_item(lines: &mut Lines<'_>) -> Option<TextItem> {
-    let (place, flag) = text_place(lines.next()?);
+    let line = lines.next_if(|line| starts_with_numbers(line, 4))?;
+    let (place, flag) = text_place(line);
     Some(TextItem {
         place,
         text: lines.content()?.to_owned(),
@@ -41,31 +42,19 @@ fn text_item(lines: &mut Lines<'_>) -> Option<TextItem> {
 
 /// Texts for as long as there is one, at most `count`.
 pub(super) fn text_items(lines: &mut Lines<'_>, count: usize) -> Vec<TextItem> {
-    let mut texts = Vec::with_capacity(count.min(RESERVE));
-    while texts.len() < count
-        && lines
-            .peek()
-            .is_some_and(|line| starts_with_numbers(line, 4))
-    {
-        let Some(text) = text_item(lines) else {
-            break;
-        };
-        texts.push(text);
-    }
-    texts
+    (0..count).map_while(|_| text_item(lines)).collect()
 }
 
 /// The free texts of a sheet.
 pub(super) fn free_texts(lines: &mut Lines<'_>) -> Vec<TextItem> {
     let mut texts = Vec::new();
-    while lines.peek().is_some() {
-        let found = text_items(lines, usize::MAX);
-        if found.is_empty() {
-            lines.next();
+    loop {
+        if let Some(text) = text_item(lines) {
+            texts.push(text);
+        } else if lines.next().is_none() {
+            return texts;
         }
-        texts.extend(found);
     }
-    texts
 }
 
 /// The drawings of a sheet.

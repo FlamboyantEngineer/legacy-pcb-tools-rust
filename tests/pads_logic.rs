@@ -702,6 +702,22 @@ fn a_text_can_look_like_a_section() {
 }
 
 #[test]
+fn remarks_are_comments_only_between_records() {
+    // LG-PSCH-1.4
+    let text = b"*PADS-LOGIC-V9.0*\r\n*SHT* 1 A -1 $$$NONE\r\n*TEXT*\r\n\
+        *REMARK* Columns\r\n100 100 0 0 100 10\r\nFirst\r\n\
+        *REMARK* More columns\r\n100 300 0 0 100 10\r\n*REMARK* REV A\r\n*END*\r\n";
+    let design = read_any("a.txt", text).unwrap();
+    let texts = &sheet(&design, 0).texts;
+    assert_eq!(texts.len(), 2);
+    assert_eq!(texts[0].text, "First");
+    assert_eq!(texts[1].text, "*REMARK* REV A");
+    assert_eq!(texts[1].position, mils(100, 300));
+    assert!(!support::has_code(&design, "pads.sch.truncated"));
+    assert!(!support::has_code(&design, "pads.sch.section"));
+}
+
+#[test]
 fn names_of_sheets_can_have_spaces_and_numbers() {
     // LG-PSCH-2.1, LG-PSCH-2.4
     let titles = [

@@ -4,21 +4,30 @@ use crate::compound::Compound;
 
 /// Length of the header that a bitmap file has in front of the bitmap itself.
 const FILE_HEADER: u32 = 14;
-/// What stands between a preview and the picture itself, in digits its length and the bytes.
+/// Separates a bitmap preview from the length and bytes of the original file.
 const PICTURE_MARK: &[u8] = b"~~CI_IMAGE~~";
 /// Where the length of the compound file stands in an embedded object, just before the file.
 const OBJECT_LENGTH: usize = 22;
 
 /// A picture as a type and the bytes of a file of that type. `None` for a kind that viewers do not show.
 pub(super) fn image(data: &[u8], is_object: bool) -> Option<(&'static str, Vec<u8>)> {
-    if !is_object {
-        return known(data).or_else(|| bitmap(data));
+    if !is_object && let Some(file) = known(data) {
+        return Some(file);
     }
     let marked = data
         .windows(PICTURE_MARK.len())
         .position(|w| w == PICTURE_MARK);
     if let Some(picture) = marked.and_then(|at| data.get(at + PICTURE_MARK.len()..)) {
-        return any_known(picture);
+        let (&count, rest) = picture.strip_prefix(&[0])?.split_first()?;
+        let (digits, file) = rest.split_at_checked(usize::from(count))?;
+        if !digits.iter().all(u8::is_ascii_digit) {
+            return None;
+        }
+        let length = str::from_utf8(digits).ok()?.parse::<usize>().ok()?;
+        return known(file.get(..length)?);
+    }
+    if !is_object {
+        return bitmap(data);
     }
     let file = data.get(OBJECT_LENGTH + 4..)?;
     let file = Compound::open(file)?;
@@ -81,4 +90,37 @@ fn bitmap(data: &[u8]) -> Option<(&'static str, Vec<u8>)> {
     file.extend((FILE_HEADER + header + masks + colors * 4).to_le_bytes());
     file.extend_from_slice(data);
     Some(("image/bmp", file))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::image;
+
+    #[test]
+    fn a_bitmap_preview_gives_way_to_the_marked_file() {
+        // LG-CAPTURE-3.4: a one-pixel, 24-bit bitmap followed by a compressed picture.
+        let mut data = vec![0; 44];
+        data[..16].copy_from_slice(b"(\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\x18\0");
+        assert_eq!(image(&data, false).unwrap().0, "image/bmp");
+        data.extend(b"~~CI_IMAGE~~\0\x0210\x89PNG\r\n\x1a\nabextra");
+        for is_object in [false, true] {
+            assert_eq!(
+                image(&data, is_object),
+                Some(("image/png", b"\x89PNG\r\n\x1a\nab".to_vec()))
+            );
+        }
+    }
+
+    #[test]
+    fn a_marked_picture_stays_within_its_declared_length() {
+        // LG-CAPTURE-3.4, LG-CAPTURE-6.1
+        for length in ["2", "4", "+3", "18446744073709551616"] {
+            let mut data = b"~~CI_IMAGE~~\0".to_vec();
+            data.push(length.len() as u8);
+            data.extend(length.as_bytes());
+            data.extend([0xff, 0xd8, 0xff]);
+            assert!(image(&data, false).is_none());
+            assert!(image(&data, true).is_none());
+        }
+    }
 }

@@ -97,10 +97,11 @@ impl<'a> Lines<'a> {
         Self { lines, at: 0 }
     }
 
-    /// The next line that is not empty, without taking it.
+    /// Skip blank lines and comments between records. Both can be the content of a text.
     pub fn peek(&mut self) -> Option<&'a str> {
         while let Some(line) = self.lines.get(self.at) {
-            if !line.trim().is_empty() {
+            let start = line.trim_start();
+            if !start.is_empty() && !start.starts_with("*REMARK*") {
                 return Some(line);
             }
             self.at += 1;
@@ -131,11 +132,12 @@ impl<'a> Lines<'a> {
 
     /// Takes the next line when it starts with this many numbers.
     pub fn row(&mut self, least: usize) -> Option<Vec<&'a str>> {
-        let line = self.take_if(|l| {
-            let row = words(l);
-            (0..least).all(|i| number(row.get(i)).is_some())
-        })?;
-        Some(words(line))
+        let row = words(self.peek()?);
+        if !(0..least).all(|i| number(row.get(i)).is_some()) {
+            return None;
+        }
+        self.at += 1;
+        Some(row)
     }
 
     /// Takes the next line when its first word is a number.
