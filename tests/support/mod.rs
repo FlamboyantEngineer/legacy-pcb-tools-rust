@@ -33,6 +33,11 @@ pub fn has_code(design: &Design, code: &str) -> bool {
     design.diagnostics.iter().any(|note| note.code == code)
 }
 
+/// All text strings on a board or footprint, in model order.
+pub fn board_texts(board: &Board) -> Vec<&str> {
+    board.texts.iter().map(|t| t.text.text.as_str()).collect()
+}
+
 /// The exact name in the layer table. `Board::layer_named` also accepts aliases and stackup names.
 pub fn named_layer(board: &Board, name: &str) -> Option<Layer> {
     board

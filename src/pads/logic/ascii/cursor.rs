@@ -4,10 +4,9 @@ use ecad_model::geometry::Point;
 
 use super::super::data::{Font, FontChoice, mils};
 
-/// The lines of a file, read one after the other. Comments are left out.
+/// Read ahead by one line to tell where a section ends.
 pub(super) struct Lines<'a> {
-    lines: Vec<&'a str>,
-    at: usize,
+    lines: std::iter::Peekable<std::str::Split<'a, char>>,
 }
 
 /// The keyword of a line that starts a section or a net, such as `PART` of `*PART*`.
@@ -20,32 +19,37 @@ pub(super) fn keyword(line: &str) -> Option<&str> {
 
 impl<'a> Lines<'a> {
     pub fn new(text: &'a str) -> Self {
-        let lines = text
-            .split('\n')
-            .map(str::trim_end)
-            .filter(|line| !line.starts_with("*REMARK*"))
-            .collect();
-        Self { lines, at: 0 }
+        Self {
+            lines: text.split('\n').peekable(),
+        }
+    }
+
+    /// A remark in the content line of a text is literal, so skip comments only between records.
+    fn line(&mut self) -> Option<&'a str> {
+        while let Some(&line) = self.lines.peek() {
+            if !line.starts_with("*REMARK*") {
+                return Some(line.trim_end());
+            }
+            self.lines.next();
+        }
+        None
     }
 
     /// The next line, unless a section or a net starts there.
-    pub fn peek(&self) -> Option<&'a str> {
-        let line = *self.lines.get(self.at)?;
+    pub fn peek(&mut self) -> Option<&'a str> {
+        let line = self.line()?;
         keyword(line).is_none().then_some(line)
     }
 
     /// Takes the next line of this section.
     pub fn next(&mut self) -> Option<&'a str> {
-        let line = self.peek()?;
-        self.at += 1;
-        Some(line)
+        self.peek()?;
+        self.content()
     }
 
     /// Takes the next line, whatever it is: what a text says can look like the start of a section.
     pub fn content(&mut self) -> Option<&'a str> {
-        let line = *self.lines.get(self.at)?;
-        self.at += 1;
-        Some(line)
+        self.lines.next().map(str::trim_end)
     }
 
     /// Takes the next line of this section that is not empty.
@@ -61,12 +65,13 @@ impl<'a> Lines<'a> {
     /// Takes the next line when it holds what is looked for.
     pub fn next_if(&mut self, test: impl Fn(&str) -> bool) -> Option<&'a str> {
         self.peek().filter(|line| test(line))?;
-        self.next()
+        self.content()
     }
 
     /// The keyword and first line of the next section or net.
     pub fn next_section(&mut self) -> Option<(&'a str, &'a str)> {
-        while let Some(line) = self.content() {
+        while let Some(line) = self.line() {
+            self.lines.next();
             if let Some(word) = keyword(line) {
                 return Some((word, line));
             }

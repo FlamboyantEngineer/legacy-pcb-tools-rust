@@ -164,8 +164,8 @@ fn style(node: &Node, turn: Turn, only_vector_font: bool) -> (f64, TextStyle) {
         height,
         thickness,
         font: font.map(str::to_owned),
-        h_align: if flipped { across(h_align) } else { h_align },
-        v_align: if flipped { over(v_align) } else { v_align },
+        h_align: if flipped { h_align.flipped() } else { h_align },
+        v_align: if flipped { v_align.flipped() } else { v_align },
         mirrored: turn.mirrored,
         metrics: TextMetrics::Altium,
         line_spacing: if height > 0 {
@@ -197,20 +197,4 @@ fn alignment(align: Option<&str>) -> (HAlign, VAlign) {
         VAlign::Middle
     };
     (h_align, v_align)
-}
-
-fn across(align: HAlign) -> HAlign {
-    match align {
-        HAlign::Left => HAlign::Right,
-        HAlign::Center => HAlign::Center,
-        HAlign::Right => HAlign::Left,
-    }
-}
-
-fn over(align: VAlign) -> VAlign {
-    match align {
-        VAlign::Top => VAlign::Bottom,
-        VAlign::Middle => VAlign::Middle,
-        VAlign::Bottom => VAlign::Top,
-    }
 }

@@ -73,7 +73,7 @@ fn no_copper() -> Diagnostic {
 pub(super) fn read(bytes: &[u8]) -> Result<Layout, Error> {
     let mut notes = crate::notes::Notes::default();
     let text = crate::pads::codepage::text(bytes, "pads.pcb.code-page", &mut notes);
-    let mut all: Vec<&str> = text.lines().collect();
+    let all: Vec<&str> = text.lines().collect();
     let first = all.first().copied().unwrap_or_default();
     let (version, unit) = header(first)?;
     let (major, minor) = blocks::version_numbers(&version);
@@ -86,7 +86,6 @@ pub(super) fn read(bytes: &[u8]) -> Result<Layout, Error> {
         },
         fonts: (9..2000).contains(&major),
     };
-    all.retain(|line| !line.trim_start().starts_with("*REMARK*"));
     let sections = sections(&all, style.fonts);
     let mut layout = Layout {
         version,

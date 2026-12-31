@@ -7,7 +7,7 @@ use ecad_model::geometry::{HAlign, Point, Shape, VAlign};
 use ecad_model::layer::{Layer, LayerSpan, Side, StackMaterial};
 use ecad_model::{Design, Severity};
 use legacy_pcb_tools::{Error, FileKind, identify, read_any};
-use support::{codes, mm, read_with_byte};
+use support::{board_texts, codes, mm, read_with_byte};
 
 const OPEN_LOG: &[u8] = include_bytes!("samples/eagle/open-log.brd");
 
@@ -57,6 +57,14 @@ impl Sample<'_> {
     }
 }
 
+fn with_drawing(plain: &str) -> Design {
+    Sample {
+        plain,
+        ..Sample::default()
+    }
+    .read()
+}
+
 #[test]
 fn a_board_has_an_outline_and_a_version() {
     // LG-EAGLE-1.3, LG-EPCB-8.1
@@ -73,11 +81,7 @@ fn a_board_has_an_outline_and_a_version() {
 fn an_open_outline_is_told() {
     // LG-EPCB-8.1
     let plain = r#"<wire x1="3" y1="3" x2="5" y2="3" width="0" layer="20"/>"#;
-    let design = Sample {
-        plain,
-        ..Sample::default()
-    }
-    .read();
+    let design = with_drawing(plain);
     assert_eq!(codes(&design), ["eagle.pcb.outline-open"]);
     assert_eq!(design.diagnostics[0].severity, Severity::Warning);
     assert_eq!(design.board.unwrap().outlines.len(), 1);
@@ -87,11 +91,7 @@ fn an_open_outline_is_told() {
 fn a_wide_line_inside_the_outline_is_a_slot() {
     // LG-EPCB-8.2
     let plain = r#"<wire x1="3" y1="3" x2="3" y2="7" width="1" layer="20"/>"#;
-    let design = Sample {
-        plain,
-        ..Sample::default()
-    }
-    .read();
+    let design = with_drawing(plain);
     assert!(design.diagnostics.is_empty(), "{:?}", design.diagnostics);
     let hole = &design.board.unwrap().holes[0];
     assert_eq!(hole.position, mm(3.0, 5.0));
@@ -116,11 +116,7 @@ fn a_closed_outline_of_wide_lines_is_the_edge() {
     let slot = r#"<wire x1="-20" y1="-15" x2="-10" y2="-15" width="1" layer="20"/>"#;
     let open = r#"<wire x1="-20" y1="-10" x2="-10" y2="-10" width="0" layer="20"/>"#;
     let plain = sides([-30.0, -30.0, 50.0, 40.0], 0.5) + slot + open;
-    let design = Sample {
-        plain: &plain,
-        ..Sample::default()
-    }
-    .read();
+    let design = with_drawing(&plain);
     let board = design.board.as_ref().unwrap();
     assert_eq!(board.outlines.len(), 1);
     assert_eq!(board.outlines[0].bbox().max, mm(50.0, 40.0));
@@ -134,11 +130,7 @@ fn a_closed_outline_of_wide_lines_is_the_edge() {
 fn a_slot_can_begin_at_the_edge() {
     // LG-EPCB-8.2
     let plain = r#"<wire x1="0" y1="0" x2="5" y2="5" width="1" layer="20"/>"#;
-    let design = Sample {
-        plain,
-        ..Sample::default()
-    }
-    .read();
+    let design = with_drawing(plain);
     let board = design.board.as_ref().unwrap();
     assert_eq!(board.outlines[0].bbox().max, mm(20.0, 10.0));
     assert_eq!(board.holes.len(), 1);
@@ -152,9 +144,7 @@ fn a_package_draws_its_dimensions() {
         </package></packages></library></drawing></eagle>"#;
     let design = read_any("own.lbr", package.as_bytes()).unwrap();
     assert!(design.diagnostics.is_empty(), "{:?}", design.diagnostics);
-    let texts = design.footprints[0].texts.iter();
-    let texts: Vec<_> = texts.map(|t| t.text.text.as_str()).collect();
-    assert_eq!(texts, ["20.00"]);
+    assert_eq!(board_texts(&design.footprints[0]), ["20.00"]);
 }
 
 #[test]
@@ -285,8 +275,7 @@ fn a_smashed_part_has_its_texts_where_it_says() {
         ..Sample::default()
     }
     .board();
-    let shown: Vec<_> = board.texts.iter().map(|t| t.text.text.as_str()).collect();
-    assert_eq!(shown, ["U1", "MPN = ABC-1"]);
+    assert_eq!(board_texts(&board), ["U1", "MPN = ABC-1"]);
     assert_eq!(board.texts[0].text.position, mm(7.0, 8.0));
 
     // What the drawing says stays where the package has it.
@@ -300,8 +289,7 @@ fn a_smashed_part_has_its_texts_where_it_says() {
         .unwrap()
         .board
         .unwrap();
-    let shown: Vec<_> = board.texts.iter().map(|t| t.text.text.as_str()).collect();
-    assert_eq!(shown, ["clock"]);
+    assert_eq!(board_texts(&board), ["clock"]);
 }
 
 #[test]
@@ -319,8 +307,7 @@ fn drawing_and_part_placeholders_ignore_ascii_case() {
     );
     let design = read_any("folder/amp.rev.brd", xml.as_bytes()).unwrap();
     let board = design.board.unwrap();
-    let shown: Vec<_> = board.texts.iter().map(|t| t.text.text.as_str()).collect();
-    assert_eq!(shown, ["amp.rev", "A1", "U1", "10k", "ABC-1"]);
+    assert_eq!(board_texts(&board), ["amp.rev", "A1", "U1", "10k", "ABC-1"]);
     assert_eq!(board.components[0].properties["Mpn"], "ABC-1");
 }
 
@@ -333,11 +320,7 @@ fn a_text_stays_readable() {
         <text x="1" y="1" size="2" layer="22" rot="MR270">C</text>
         <text x="1" y="1" size="2" layer="21">&gt;DRAWING_NAME</text>
         <text x="1" y="1" size="2" layer="21">&gt;NOWHERE</text>"#;
-    let design = Sample {
-        plain,
-        ..Sample::default()
-    }
-    .read();
+    let design = with_drawing(plain);
     assert_eq!(codes(&design), ["eagle.pcb.text-without-value"]);
     let board = design.board.unwrap();
     let [a, b, c, name] = &board.texts[..] else {
