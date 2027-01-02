@@ -26,7 +26,7 @@ pub(crate) fn identify(bytes: &[u8]) -> Option<FileKind> {
     if !may_be_xml(bytes) {
         return binary::identify(bytes);
     }
-    let source = crate::text::decode(bytes);
+    let source = crate::text::borrow_or_decode(bytes);
     let Ok(document) = tree::document(&source) else {
         return damaged_kind(&source);
     };

@@ -198,8 +198,8 @@ pub(in super::super) fn text(
 
 /// Reads a label: which part of the attribute is shown, then the same as a text.
 pub(in super::super) fn label(lines: &mut Lines<'_>, unit: Unit, style: Style) -> Option<Label> {
-    let line = lines.take_if(|l| shown(l).is_some())?;
-    let (value, name) = shown(line)?;
+    let (value, name) = shown(lines.peek()?)?;
+    let line = lines.take()?;
     let row = words(line);
     let mut text = place(row.get(1..)?, unit)?;
     let upright = matches!(row.last(), Some(&("ORTHO" | "ANGLED")));
@@ -269,6 +269,15 @@ fn finish_text(lines: &mut Lines<'_>, text: &mut Text, style: Style) {
 pub(super) fn is_place(line: &str) -> bool {
     let mut row = line.split_whitespace();
     (0..6).all(|_| number(row.next().as_ref()).is_some()) && number(row.next().as_ref()).is_none()
+}
+
+/// A part, decal or jumper label has a display mode before the six numbers.
+pub(super) fn is_label_place(line: &str) -> bool {
+    shown(line).is_some()
+        && line
+            .trim_start()
+            .split_once(char::is_whitespace)
+            .is_some_and(|(_, row)| is_place(row))
 }
 
 pub(super) fn is_font(line: &str) -> bool {

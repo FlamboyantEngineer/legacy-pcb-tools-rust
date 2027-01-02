@@ -14,7 +14,7 @@ What the boards (`.asc`, `.pcb`) and decal libraries (`.d`) of PADS Layout becom
 - **1.5** A line without a known meaning gives `pads.pcb.unknown-line` with the line.
 - **1.6** The name of a section has a star at both ends, and only capitals between them. What a text says is never the name of a section, even when it looks like one.
   After the position and optional font, an empty line or one beginning with `*REMARK*` is the text itself.
-  A remark between records is a comment.
+  This also holds for attribute labels of parts, decals and jumpers. A remark between records is a comment.
 
 ## LG-PPCB-2 Layers
 

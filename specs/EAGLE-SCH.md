@@ -80,7 +80,8 @@ comparing schematics with the `<signal>` elements of their boards, and drawings 
 
 ### 6 Drawings
 
-- **LG-ESCH-6.1** Wires with a curve are arcs, in symbols and on sheets.
+- **LG-ESCH-6.1** Wires with a curve are arcs, in symbols and on sheets. An arc just short of a full turn
+  keeps its curve when its circle fits the model, as on a board (LG-EPCB-5.2).
 - **LG-ESCH-6.2** Lines, circles, rectangles, polygons and texts keep their widths. What is on a hidden layer is not shown.
 - **LG-ESCH-6.3** Text is never upside down or in mirror image. It turns within its box.
 - **LG-ESCH-6.4** A placeholder is a text that is nothing but `>` and a name.
