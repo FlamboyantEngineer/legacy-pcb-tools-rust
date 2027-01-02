@@ -147,21 +147,21 @@ fn is_heading(line: &str) -> bool {
 
 /// Splits the lines at the names of the sections. What a text says is no name, whatever it is.
 fn sections<'a>(all: &'a [&'a str], fonts: bool) -> Vec<Section<'a>> {
-    let mut heads: Vec<usize> = Vec::new();
-    let mut has_texts = false;
-    let mut place = false;
-    for (index, line) in all.iter().enumerate() {
-        if place {
-            // The font can stand between the place of a text and its content.
-            place = fonts
-                && shapes::is_font(line)
-                && all.get(index - 1).is_some_and(|l| shapes::is_place(l));
-        } else if is_heading(line) {
+    let mut heads = Vec::new();
+    let (mut texts, mut labels) = (false, false);
+    let mut lines = all.iter().enumerate().peekable();
+    while let Some((index, line)) = lines.next() {
+        if is_heading(line) {
             heads.push(index);
-            let with = ["*TEXT*", "*LINES*", "*PARTD"];
-            has_texts = with.iter().any(|name| line.starts_with(name));
-        } else {
-            place = has_texts && shapes::is_place(line);
+            let decals = line.starts_with("*PARTD");
+            texts = decals || line.starts_with("*TEXT*") || line.starts_with("*LINES*");
+            labels = decals || line.starts_with("*PART*") || line.starts_with("*JUMPER");
+        } else if (texts && shapes::is_place(line)) || (labels && shapes::is_label_place(line)) {
+            if fonts {
+                lines.next_if(|(_, line)| shapes::is_font(line));
+            }
+            // Consume exactly one content line, even if it looks like a font or another place.
+            lines.next();
         }
     }
     let ends = heads.iter().skip(1).copied().chain([all.len()]);

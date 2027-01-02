@@ -16,14 +16,14 @@ use crate::pads::layout::ascii::{Unit, measure};
 use crate::pads::layout::model::{Decal, Layout, Part, PartType, Piece, PieceKind, Restrictions};
 
 /// The nets of the pins, by part and pin.
-pub(super) type PinNets = BTreeMap<(String, String), NetId>;
+pub(super) type PinNets<'a> = BTreeMap<(&'a str, &'a str), NetId>;
 
 impl Builder {
     /// Adds a part with everything that its decal has.
-    pub fn part(&mut self, part: &Part, layout: &Layout, pins: &PinNets) {
+    pub fn part(&mut self, part: &Part, layout: &Layout, pins: &PinNets<'_>) {
         let kind = layout.types.get(&part.kind);
         let name = decal_name(part, kind, layout);
-        let decal = layout.decals.get(&name);
+        let decal = layout.decals.get(name);
         if decal.is_none() && part.at.is_some() {
             self.notes.add(
                 Diagnostic::warning(
@@ -39,15 +39,18 @@ impl Builder {
             bottom: part.bottom,
         };
         let shown = Shown { part, decal, kind };
-        let component = self.component(&shown, &name, frame);
+        let component = self.component(&shown, name, frame);
         if let Some(decal) = decal {
             self.decal(decal, kind, frame, component, |pin| {
-                let net = |pin: &str| pins.get(&(part.name.clone(), pin.to_owned())).copied();
+                let net = |pin: &str| pins.get(&(part.name.as_str(), pin)).copied();
                 // Other programs write one pad for several pins as a list.
-                net(pin).or_else(|| pin.split(',').find_map(net))
+                net(pin).or_else(|| {
+                    let (first, rest) = pin.split_once(',')?;
+                    net(first).or_else(|| rest.split(',').find_map(net))
+                })
             });
         }
-        self.labels(&shown, frame, component);
+        self.labels(&shown, &part.labels, frame, component);
     }
 
     /// Adds the part itself, without its decal.
@@ -102,6 +105,10 @@ impl Builder {
     ) {
         // The place of each terminal's pad in the board, to give it more copper below.
         let mut pads: Vec<Option<usize>> = Vec::with_capacity(decal.terminals.len());
+        let names = kind
+            .filter(|k| k.pins.len() == decal.terminals.len())
+            .map(|k| k.pins.as_slice())
+            .unwrap_or_default();
         for (index, terminal) in decal.terminals.iter().enumerate() {
             let own = decal.stacks.get(&(index + 1));
             let made = own.or_else(|| decal.stacks.get(&0)).and_then(|stack| {
@@ -110,16 +117,14 @@ impl Builder {
                 Some(pad)
             });
             // The copper of a pin can be drawn instead of being in its stack.
-            let drawn = decal
-                .pieces
-                .iter()
-                .any(|p| p.kind == PieceKind::Copper && p.terminal == Some(index));
-            let made = made.or_else(|| drawn.then(|| bare_pad(terminal.at, frame)));
-            let names = kind.map(|k| k.pins.as_slice()).unwrap_or_default();
-            let mapped = names
-                .get(index)
-                .filter(|_| names.len() == decal.terminals.len());
-            let number = mapped.unwrap_or(&terminal.name);
+            let made = made.or_else(|| {
+                decal
+                    .pieces
+                    .iter()
+                    .any(|p| p.kind == PieceKind::Copper && p.terminal == Some(index))
+                    .then(|| bare_pad(terminal.at, frame))
+            });
+            let number = names.get(index).unwrap_or(&terminal.name);
             let Some(mut pad) = made else {
                 pads.push(None);
                 self.notes.add(
@@ -351,11 +356,11 @@ fn joined(polygons: Vec<Polygon>, least: Size) -> PadCopper {
 }
 
 /// The name of the decal that a part has.
-fn decal_name(part: &Part, kind: Option<&PartType>, layout: &Layout) -> String {
+fn decal_name<'a>(part: &'a Part, kind: Option<&'a PartType>, layout: &Layout) -> &'a str {
     let decals = kind.map(|k| k.decals.as_slice()).unwrap_or_default();
     let numbered = decals.get(part.alternate).or_else(|| decals.first());
     let own = part.decal.as_ref();
     // A part whose pads were changed names its own copy of the type, not a decal.
     let own = own.filter(|name| numbered.is_none() || layout.decals.contains_key(*name));
-    own.or(numbered).unwrap_or(&part.kind).clone()
+    own.or(numbered).unwrap_or(&part.kind)
 }

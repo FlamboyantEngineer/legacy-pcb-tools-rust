@@ -282,7 +282,7 @@ pub(super) fn stroke(node: &Node) -> Stroke {
 
 fn curve(node: &Node) -> f64 {
     node.number("curve")
-        .filter(|v| v.abs() <= 359.99)
+        .filter(|v| v.abs() < 360.0)
         .unwrap_or_default()
 }
 
@@ -360,7 +360,17 @@ impl Display {
 
 #[cfg(test)]
 mod tests {
-    use super::placeholder;
+    use super::{Node, Shape, line, placeholder};
+
+    #[test]
+    fn a_nearly_closed_arc_keeps_its_radius() {
+        // LG-ESCH-6.1
+        let wire = Node::new("wire").with("x2", 0.0001).with("curve", 359.999);
+        let Shape::Arc { radius, .. } = line(&wire).shape else {
+            panic!("expected an arc");
+        };
+        assert_eq!(radius, 5_729_578);
+    }
 
     #[test]
     fn a_placeholder_is_a_whole_text() {

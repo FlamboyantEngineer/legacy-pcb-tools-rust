@@ -1,5 +1,7 @@
 //! Code pages that a text file can name in its header.
 
+use std::borrow::Cow;
+
 use crate::notes::Notes;
 use crate::text;
 use ecad_model::Diagnostic;
@@ -15,7 +17,7 @@ const CYRILLIC: &str = "ЂЃ‚ѓ„…†‡€‰Љ‹ЊЌЋЏђ‘’“”�
     абвгдежзийклмнопрстуфхцчшщъыьэюя";
 
 /// The page is a field in the header, before its closing star or exclamation mark.
-pub(super) fn text(bytes: &[u8], code: &str, notes: &mut Notes) -> String {
+pub(super) fn text<'a>(bytes: &'a [u8], code: &str, notes: &mut Notes) -> Cow<'a, str> {
     let bytes = text::start(bytes);
     let header = String::from_utf8_lossy(bytes.get(..256).unwrap_or(bytes));
     let word = header.trim_start_matches(['!', '*']);
@@ -29,19 +31,22 @@ pub(super) fn text(bytes: &[u8], code: &str, notes: &mut Notes) -> String {
     decode(bytes, page, code, notes)
 }
 
-fn decode(bytes: &[u8], page: Option<u32>, code: &str, notes: &mut Notes) -> String {
+fn decode<'a>(bytes: &'a [u8], page: Option<u32>, code: &str, notes: &mut Notes) -> Cow<'a, str> {
+    let page = page.unwrap_or(65001);
+    // Every supported code page has the ASCII characters in common.
+    if page == 65001 || bytes.is_ascii() {
+        return text::borrow_or_decode(bytes);
+    }
     let table = match page {
-        Some(1250) => CENTRAL_EUROPE,
-        Some(1251) => CYRILLIC,
-        Some(1252) => return text::windows(bytes),
-        None | Some(65001) => return text::decode(bytes),
-        Some(page) => {
-            if !bytes.is_ascii() {
-                let what = "The texts are in a code page that is not known. Letters outside ASCII are wrong.";
-                let note = Diagnostic::warning(code, what);
-                notes.add(note, format!("CP{page}"));
-            }
-            return text::decode(bytes);
+        1250 => CENTRAL_EUROPE,
+        1251 => CYRILLIC,
+        1252 => return Cow::Owned(text::windows(bytes)),
+        _ => {
+            let what =
+                "The texts are in a code page that is not known. Letters outside ASCII are wrong.";
+            let note = Diagnostic::warning(code, what);
+            notes.add(note, format!("CP{page}"));
+            return text::borrow_or_decode(bytes);
         }
     };
     let high: Vec<char> = table.chars().collect();
@@ -49,7 +54,7 @@ fn decode(bytes: &[u8], page: Option<u32>, code: &str, notes: &mut Notes) -> Str
         let high = high.get(usize::from(*b).wrapping_sub(0x80));
         high.copied().unwrap_or(char::from(*b))
     };
-    bytes.iter().map(char_of).collect()
+    Cow::Owned(bytes.iter().map(char_of).collect())
 }
 
 #[cfg(test)]

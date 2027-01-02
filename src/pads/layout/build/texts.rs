@@ -52,9 +52,15 @@ impl Builder {
         });
     }
 
-    /// The labels of a part: those of its own, or of its decal when it has none.
-    pub fn labels(&mut self, shown: &Shown<'_>, frame: Frame, component: ComponentId) {
-        for label in &shown.part.labels {
+    /// The labels of a placed part or a library decal.
+    pub fn labels(
+        &mut self,
+        shown: &Shown<'_>,
+        labels: &[Label],
+        frame: Frame,
+        component: ComponentId,
+    ) {
+        for label in labels {
             let (role, value, name) = match label_of(label) {
                 Named::Reference => (
                     TextRole::Designator,
