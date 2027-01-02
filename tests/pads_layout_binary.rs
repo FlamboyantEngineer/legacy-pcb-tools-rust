@@ -77,15 +77,16 @@ fn words(values: &[i32]) -> Vec<Row> {
     values.iter().map(|v| Row::new(4).ints(0, &[*v])).collect()
 }
 
+// The type of a layer is the last word of the record before it.
+fn layer(name: &str, along_x: i32, next: i32) -> Row {
+    Row::new(120)
+        .bytes(0, name.as_bytes())
+        .ints(32, &[along_x])
+        .ints(116, &[next])
+}
+
 /// The layers: two of copper, and the silkscreen that belongs to the first.
 fn layers(file: &mut File) {
-    // The type of a layer is the last word of the record before it.
-    let layer = |name: &str, along_x: i32, next: i32| {
-        Row::new(120)
-            .bytes(0, name.as_bytes())
-            .ints(32, &[along_x])
-            .ints(116, &[next])
-    };
     let front = layer("Front", 1, 1)
         .ints(36, &[3])
         .ints(52, &[UNIT, UNIT / 20]);
@@ -372,24 +373,17 @@ fn a_binary_board_is_known_by_its_directory() {
 // LG-PPCB-2.5
 #[test]
 fn inner_layers_without_copper_are_named_as_possible_planes() {
-    let layer = |name: &str, next: i32| {
-        Row::new(120)
-            .bytes(0, name.as_bytes())
-            .ints(56, &[UNIT / 20])
-            .ints(116, &[next])
-    };
     let mut file = File::default();
     layers(&mut file);
     drawings(&mut file);
-    let names = [
-        ("All", 1),
-        ("Front", 1),
-        ("Plane: GND", 1),
-        ("Power", 1),
-        ("Back", 0),
-    ];
-    file.table(69, names.map(|(name, next)| layer(name, next)).into());
-    let setup = Row::new(60).ints(4, &[4]).ints(48, &[ORIGIN.0, ORIGIN.1]);
+    routes(&mut file);
+    let names = ["All", "Front", "Routed", "Plane: GND", "", "Power", "Back"];
+    let rows = names.iter().enumerate().map(|(i, name)| {
+        let next = i32::from(i + 1 < names.len());
+        layer(name, i32::from(i == 1), next).ints(56, &[UNIT / 20])
+    });
+    file.table(69, rows.collect());
+    let setup = Row::new(60).ints(4, &[6]).ints(48, &[ORIGIN.0, ORIGIN.1]);
     file.table(3, vec![setup]);
     let design = read_any("board.pcb", &file.bytes(0x2026)).expect("a board");
     let note = design
@@ -397,7 +391,10 @@ fn inner_layers_without_copper_are_named_as_possible_planes() {
         .iter()
         .find(|d| d.code == "pads.pcb.plane-unread");
     let note = &note.expect("a note about planes").message;
-    assert!(note.ends_with("areas: Plane: GND, Power."), "{note}");
+    assert!(
+        note.ends_with("areas: Plane: GND, Layer 4, Power."),
+        "{note}"
+    );
 }
 
 // LG-PPCB-8.2
