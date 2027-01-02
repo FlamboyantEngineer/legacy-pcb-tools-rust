@@ -56,7 +56,8 @@ pub(super) struct LayerRow {
     pub kind: LayerKind,
     /// The copper layer that this layer is the silkscreen, mask, paste or assembly of.
     pub of: Option<i32>,
-    pub plane: bool,
+    /// Whether it is a plane that is drawn as a negative. `None` when the file is not read for it.
+    pub plane: Option<bool>,
     pub copper: Coord,
     /// The thickness of the material below a copper layer.
     pub material: Coord,

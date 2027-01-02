@@ -129,7 +129,7 @@ fn layer_row(block: &Block<'_>, unit: Unit) -> Option<LayerRow> {
             _ => LayerKind::Unassigned,
         },
         of: None,
-        plane: plane == "CAM",
+        plane: Some(plane == "CAM"),
         copper: length("COPPER_THICKNESS"),
         material: length("LAYER_THICKNESS"),
         constant: number(block.value("DIELECTRIC").as_ref()).filter(|v| *v > 0.0),

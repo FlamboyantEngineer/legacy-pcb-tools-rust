@@ -69,6 +69,8 @@ pub(super) fn board(file_name: &str, mut layout: Layout) -> Design {
         builder.routed(net, &layout);
     }
     builder.pours(&layout.pours);
+    let (layers, board) = (&builder.layers, &builder.board);
+    layers.possible_planes(&layout.layers, board, &mut builder.notes);
     for text in &layout.texts {
         builder.text(text);
     }

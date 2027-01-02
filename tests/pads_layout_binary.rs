@@ -369,6 +369,37 @@ fn a_binary_board_is_known_by_its_directory() {
     assert_eq!(board.outlines[0].bbox().max, mm(25, 10));
 }
 
+// LG-PPCB-2.5
+#[test]
+fn inner_layers_without_copper_are_named_as_possible_planes() {
+    let layer = |name: &str, next: i32| {
+        Row::new(120)
+            .bytes(0, name.as_bytes())
+            .ints(56, &[UNIT / 20])
+            .ints(116, &[next])
+    };
+    let mut file = File::default();
+    layers(&mut file);
+    drawings(&mut file);
+    let names = [
+        ("All", 1),
+        ("Front", 1),
+        ("Plane: GND", 1),
+        ("Power", 1),
+        ("Back", 0),
+    ];
+    file.table(69, names.map(|(name, next)| layer(name, next)).into());
+    let setup = Row::new(60).ints(4, &[4]).ints(48, &[ORIGIN.0, ORIGIN.1]);
+    file.table(3, vec![setup]);
+    let design = read_any("board.pcb", &file.bytes(0x2026)).expect("a board");
+    let note = design
+        .diagnostics
+        .iter()
+        .find(|d| d.code == "pads.pcb.plane-unread");
+    let note = &note.expect("a note about planes").message;
+    assert!(note.ends_with("areas: Plane: GND, Power."), "{note}");
+}
+
 // LG-PPCB-8.2
 #[test]
 fn an_unknown_version_is_refused_or_reported() {

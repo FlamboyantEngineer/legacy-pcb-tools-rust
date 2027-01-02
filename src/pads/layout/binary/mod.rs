@@ -92,8 +92,8 @@ pub(super) fn read(bytes: &[u8]) -> Result<Layout, Error> {
     layout.notes.add(
         Diagnostic::info(
             "pads.pcb.binary",
-            "The binary file was read without its attributes, net classes, jumpers and test points. The text export \
-             of the same board has them.",
+            "The binary file was read without its attributes, net classes, jumpers, test points and types of planes. \
+             The text export of the same board has them.",
         ),
         "",
     );
