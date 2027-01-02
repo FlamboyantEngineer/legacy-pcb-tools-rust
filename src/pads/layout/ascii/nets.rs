@@ -145,9 +145,7 @@ impl Reader {
                 }
                 self.left -= count;
             }
-            let pins = pins
-                .iter()
-                .flat_map(|pin| parts.iter().map(move |part| (part.clone(), pin.clone())));
+            let pins = pins.flat_map(|pin| parts.clone().map(move |part| (part, pin.clone())));
             for pin in pins.take(count) {
                 if self.seen.pins.insert(pin.clone()) {
                     net.pins.push(pin);

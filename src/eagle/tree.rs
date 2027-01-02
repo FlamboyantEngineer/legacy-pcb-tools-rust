@@ -101,7 +101,7 @@ pub(super) fn document(source: &str) -> Result<roxmltree::Document<'_>, Error> {
 
 /// Reads the XML.
 pub(super) fn parse(bytes: &[u8]) -> Result<Node, Error> {
-    let source = text::decode(bytes);
+    let source = text::borrow_or_decode(bytes);
     Ok(node(document(&source)?.root_element(), 0))
 }
 

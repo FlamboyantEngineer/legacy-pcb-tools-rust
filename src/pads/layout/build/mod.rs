@@ -110,7 +110,6 @@ impl Builder {
     fn footprint(&mut self, name: &str, decal: &Decal) {
         let part = Part {
             kind: name.to_owned(),
-            labels: decal.labels.clone(),
             ..Part::default()
         };
         let shown = texts::Shown {
@@ -120,19 +119,19 @@ impl Builder {
         };
         let component = self.component(&shown, name, Frame::default());
         self.decal(decal, None, Frame::default(), component, |_| None);
-        self.labels(&shown, Frame::default(), component);
+        self.labels(&shown, &decal.labels, Frame::default(), component);
     }
 }
 
 /// Names the nets with their classes, and finds the net of each pin.
-fn nets(layout: &Layout, builder: &mut Builder) -> PinNets {
+fn nets<'a>(layout: &'a Layout, builder: &mut Builder) -> PinNets<'a> {
     let mut pins = PinNets::new();
     for net in &layout.nets {
         let Some(id) = builder.net(&net.name) else {
             continue;
         };
-        for pin in &net.pins {
-            pins.insert(pin.clone(), id);
+        for (part, pin) in &net.pins {
+            pins.insert((part, pin), id);
         }
     }
     for (class, members) in &layout.classes {

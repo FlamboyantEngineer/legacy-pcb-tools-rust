@@ -1,5 +1,7 @@
 //! Character sets of the older files.
 
+use std::borrow::Cow;
+
 /// The characters 0x80 to 0x9F of Windows-1252. The five it leaves open stay control characters.
 const WINDOWS: [char; 32] = [
     '\u{20ac}', '\u{81}', '\u{201a}', '\u{192}', '\u{201e}', '\u{2026}', '\u{2020}', '\u{2021}',
@@ -19,8 +21,13 @@ fn without_mark(bytes: &[u8]) -> &[u8] {
 
 /// Text that is UTF-8, or else Windows-1252.
 pub(crate) fn decode(bytes: &[u8]) -> String {
+    borrow_or_decode(bytes).into_owned()
+}
+
+/// A text file in memory. Only a Windows code page needs a separate buffer.
+pub(crate) fn borrow_or_decode(bytes: &[u8]) -> Cow<'_, str> {
     let bytes = without_mark(bytes);
-    std::str::from_utf8(bytes).map_or_else(|_| windows(bytes), str::to_owned)
+    std::str::from_utf8(bytes).map_or_else(|_| Cow::Owned(windows(bytes)), Cow::Borrowed)
 }
 
 /// A file that names Windows-1252 takes its bytes literally, even when they form valid UTF-8.
@@ -34,12 +41,16 @@ pub(crate) fn windows(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::decode;
+    use super::{Cow, borrow_or_decode, decode};
 
     #[test]
     fn text_is_utf8_or_windows() {
         // LG-CORE-1.4
         assert_eq!(decode("µF".as_bytes()), "µF");
+        assert!(matches!(
+            borrow_or_decode("µF".as_bytes()),
+            Cow::Borrowed("µF")
+        ));
         assert_eq!(decode(b"\xB5F \x80 \xFF"), "µF € ÿ");
         assert_eq!(decode(b"\xEF\xBB\xBFa"), "a");
     }

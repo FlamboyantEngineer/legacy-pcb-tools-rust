@@ -44,10 +44,16 @@ pub(super) fn parts(
             part.labels.push(label);
         }
         super::blocks::skip(lines);
-        parts.extend(range(names).into_iter().map(|name| Part {
-            name,
-            ..part.clone()
-        }));
+        // A single part can take its labels and attributes without copying them.
+        let mut names = range(names);
+        if let Some(last) = names.next_back() {
+            parts.extend(names.map(|name| Part {
+                name,
+                ..part.clone()
+            }));
+            part.name = last;
+            parts.push(part);
+        }
     }
     parts
 }
@@ -57,17 +63,23 @@ fn is_reuse(line: &str) -> bool {
 }
 
 /// The names that `C{2-5}` stands for, or the word itself.
-pub(super) fn range(word: &str) -> Vec<String> {
+pub(super) fn range(
+    word: &str,
+) -> impl DoubleEndedIterator<Item = String> + ExactSizeIterator + Clone + '_ {
     let inner = word.split_once('{').and_then(|(prefix, rest)| {
         let (range, suffix) = rest.split_once('}')?;
         let (first, last) = range.split_once('-')?;
         let first: u32 = first.trim().parse().ok()?;
         let last: u32 = last.trim().parse().ok()?;
         let last = last.min(first.saturating_add(MOST_IN_RANGE));
-        let names = (first..=last).map(|n| format!("{prefix}{n}{suffix}"));
-        Some(names.collect())
+        let count = if first > last { 0 } else { last - first + 1 };
+        Some((prefix, suffix, first, count))
     });
-    inner.unwrap_or_else(|| vec![word.to_owned()])
+    let count = inner.map_or(1, |(_, _, _, count)| count);
+    (0..count).map(move |offset| match inner {
+        Some((prefix, suffix, first, _)) => format!("{prefix}{}{suffix}", first + offset),
+        None => word.to_owned(),
+    })
 }
 
 /// Reads the kinds of jumpers: `name flags min max step labels padstack [end padstack]`.

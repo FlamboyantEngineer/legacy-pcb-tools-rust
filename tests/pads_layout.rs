@@ -527,11 +527,11 @@ fn copper_of_a_decal_belongs_to_its_pin() {
 #[test]
 fn labels_show_attributes() {
     let label = "Regular <Romansim Stroke Font>";
-    let board = board(
+    let board = with_decal(
         2,
+        DUO,
         &format!(
-            "*PARTDECAL* ITEMS\n{DUO}*PARTTYPE* ITEMS\nTYPE DUO I UND 0 0 0 0 Y\n*PART* ITEMS\n\
-             R1 TYPE 5 5 180 U N 0 -1 0 -1 3\n.REUSE. BLOCK1 R7\n\
+            "R1 TYPE 5 5 180 U N 0 -1 0 -1 3\n.REUSE. BLOCK1 R7\n\
              VALUE 1 0 0.000 1 1 0.1 N LEFT DOWN ORTHO\n{label}\nRef.Des.\n\
              VALUE 0 0 0.000 1 1 0.1 N LEFT DOWN\n{label}\nValue\n\
              NONE 0 0 0.000 1 1 0.1 N LEFT DOWN\n{label}\nTolerance\n\
@@ -565,6 +565,19 @@ fn labels_show_attributes() {
     assert_eq!(board.texts[0].text.position, mm(4.0, 5.0));
     let style = &board.texts[0].text.style;
     assert_eq!((style.h_align, style.v_align), (HAlign::Right, VAlign::Top));
+}
+
+#[test]
+fn a_label_named_like_a_section_keeps_the_following_part() {
+    // LG-PPCB-1.6, LG-PPCB-4.8
+    for font in ["", "Regular Arial\n"] {
+        let parts = format!(
+            "R1 TYPE 5 5 0 U N 0 -1 0 -1 1\nNAME 1 0 0 26 1 0.1 N LEFT DOWN\n{font}*NET*\nR2 TYPE 6 5 0 U N 0 -1 0 -1 0"
+        );
+        let board = with_decal(2, DUO, &parts);
+        assert_eq!(board_texts(&board), ["*NET*"]);
+        assert_eq!(board.components[1].designator, "R2");
+    }
 }
 
 // LG-PPCB-4.10
@@ -833,7 +846,9 @@ fn huge_numbers_are_held_back() {
         .board
         .expect("a board");
     assert!(board.copper_layer_count <= 64);
-    assert!(board.components.len() < 2000);
+    assert_eq!(board.components.len(), 1025);
+    assert_eq!(board.components[0].designator, "C1");
+    assert_eq!(board.components[1024].designator, "C1025");
     assert!(board.graphics.iter().all(|g| g.stroke.width <= 3_000 * MM));
 }
 
