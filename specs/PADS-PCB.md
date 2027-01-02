@@ -22,6 +22,7 @@ What the boards (`.asc`, `.pcb`) and decal libraries (`.d`) of PADS Layout becom
 - **2.2** A copper layer names the silkscreen, paste, mask and assembly layers that belong to it. Where it does not, the name of a layer says its side (`top`, `bottom`, …), and without a name the usual number does: 21 and 28 mask, 23 and 22 paste, 26 and 29 silkscreen, 27 and 30 assembly (each top, then bottom), 24 drill. A layer of the type `DRILL` is the drill layer under any name. 100 is added when the board can have more than 30 copper layers. All others are `Mechanical`. Level 0 is all layers. The table is `LAYER DATA`, or `LAYER` with the unit of its lengths, such as `LAYER MILS`.
 - **2.3** The copper thickness, the material below each copper layer and its dielectric constant make the stackup. Without them the thickness is the usual one, with `pads.pcb.no-thickness`.
 - **2.4** A plane of the type `CAM` is a negative. The file does not have its copper: `pads.pcb.plane`.
+- **2.5** The type of a plane is not read from a binary board. Inner layers without tracks, drawn copper and filled areas can be such planes, so `pads.pcb.plane-unread` names them: their copper can be missing.
 
 ## LG-PPCB-3 Drawings
 

@@ -18,7 +18,7 @@ pub(super) fn layers(file: &Sections<'_>) -> Vec<LayerRow> {
                 name: row.text(0, 32),
                 kind: kind(file.before(table::LAYERS, index).word(0)),
                 of: None,
-                plane: false,
+                plane: None,
                 copper: row.length(56).max(0),
                 material: row.length(52).max(0),
                 constant: (1.0..100.0).contains(&constant).then_some(constant),

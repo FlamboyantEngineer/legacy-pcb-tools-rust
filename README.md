@@ -27,7 +27,7 @@ has no unsafe code and also runs in a browser (WebAssembly).
 | Allegro, OrCAD PCB Editor | Boards `.brd`, footprints `.dra` | 16.0 to 19.0 (16.0, 16.1 and 16.4 were not tried: no sample) | Older than 16, 3D models, clearances in negative planes. Hatched copper is solid |
 | OrCAD Capture | Designs `.dsn`, symbol libraries `.olb` | File versions 1.1 to 3.2 | Pictures stored as metafiles, the second (De Morgan) view of a part |
 | EAGLE | Boards `.brd`, schematics `.sch`, libraries `.lbr` | XML (6 and newer) and binary (3 to 5; 3 was not tried) | Copper pours show as outlines: the files hold no filled copper |
-| PADS Layout | Boards `.pcb` and `.asc`, decals `.d` | ASCII from version 3, and binary files of versions 2017 to 2027 (hexadecimal, inside the file) | Binary libraries `.pt9`, `.ld9`. A binary board lacks attributes, net classes, jumpers and test points |
+| PADS Layout | Boards `.pcb` and `.asc`, decals `.d` | ASCII from version 3, and binary files of versions 2017 to 2027 (hexadecimal, inside the file) | Binary libraries `.pt9`, `.ld9`. A binary board lacks attributes, net classes, jumpers, test points and the types of planes |
 | PADS Logic | Schematics `.sch` and `.txt`, symbols `.c`, part types `.p` | ASCII, and version 13 of the binary file | Other binary versions |
 
 A board gives layers, stack-up, footprints with pads and heights, tracks, vias, copper areas, nets, texts, drawings and
