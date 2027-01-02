@@ -210,7 +210,9 @@ impl Layers {
         let row = |number: i32| rows.iter().find(|r| r.number == number);
         for (number, layer) in &self.by_number {
             let source = row(*number);
-            let name = source.map(|r| r.name.clone()).filter(|n| !n.is_empty());
+            let name = source
+                .filter(|r| !r.name.trim().is_empty())
+                .map(|r| r.name.clone());
             if source.is_none() && !layer.is_copper() {
                 continue;
             }
@@ -236,26 +238,38 @@ impl Layers {
     /// Names the inner layers that can be planes whose copper is missing: the type of the layer is not read, and it
     /// has neither tracks nor filled copper.
     pub fn possible_planes(&self, rows: &[LayerRow], board: &Board, notes: &mut Notes) {
-        let has_copper = |layer: Layer| {
-            board.tracks.iter().any(|t| t.layer == layer)
-                || board.graphics.iter().any(|g| g.layer == layer)
-                || (board.zones.iter()).any(|z| z.layer == layer && !z.fill.is_empty())
-        };
-        let inner = (self.all_copper()).filter(|(number, _)| (2..self.copper).contains(number));
-        let names: Vec<&str> = inner
-            .filter(|(_, layer)| !has_copper(*layer))
-            .filter_map(|(number, _)| rows.iter().find(|r| r.number == number))
-            .filter(|row| row.plane.is_none())
-            .map(|row| row.name.as_str())
+        // ASCII rows already identify their planes. On a binary board walk the
+        // geometry just once, stopping as soon as every candidate has copper.
+        let mut candidates: BTreeSet<_> = rows
+            .iter()
+            .filter(|r| r.plane.is_none() && (2..self.copper).contains(&r.number))
+            .map(|r| self.copper_layer(r.number))
             .collect();
-        if !names.is_empty() {
-            let text = format!(
-                "Planes are not read from a binary file. Copper can be missing on layers without tracks and filled \
-                 areas: {}.",
-                names.join(", ")
-            );
-            notes.add(Diagnostic::warning("pads.pcb.plane-unread", text), "");
+        if candidates.is_empty() {
+            return;
         }
+        let tracks = board.tracks.iter().map(|t| t.layer);
+        let graphics = board.graphics.iter().map(|g| g.layer);
+        let zones = board
+            .zones
+            .iter()
+            .filter(|z| !z.fill.is_empty())
+            .map(|z| z.layer);
+        for layer in tracks.chain(graphics).chain(zones) {
+            if candidates.remove(&layer) && candidates.is_empty() {
+                return;
+            }
+        }
+        let names: Vec<_> = candidates
+            .into_iter()
+            .map(|layer| board.layer_name(layer))
+            .collect();
+        let text = format!(
+            "Planes are not read from a binary file. Copper can be missing on layers without tracks and filled \
+                 areas: {}.",
+            names.join(", ")
+        );
+        notes.add(Diagnostic::warning("pads.pcb.plane-unread", text), "");
     }
 
     fn stackup(&self, rows: &[LayerRow], board: &mut Board, notes: &mut Notes) {
